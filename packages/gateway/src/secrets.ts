@@ -14,8 +14,23 @@ export const TelegramSecretsSchema = z.object({
   pairingApproved: z.array(z.number().int().nonnegative()).optional(),
 })
 
+/**
+ * Web-app gateway config. The webapp plugin is a dumb reverse-tunnel client:
+ * it dials OUT to the relay at `relayUrl` (presenting `relayToken`), registers
+ * under `agentId` (a SECRET routing slug — not the public tokenId — so SSE
+ * reads are gated by knowing it), and forwards browser requests to the local
+ * gateway. No keys live here; the operator's EIP-191 signature at the gateway
+ * remains the write-auth boundary.
+ */
+export const WebappSecretsSchema = z.object({
+  relayUrl: z.string().min(1),
+  relayToken: z.string().min(1),
+  agentId: z.string().min(1),
+})
+
 export const GatewaySecretsSchema = z.object({
   telegram: TelegramSecretsSchema.optional(),
+  webapp: WebappSecretsSchema.optional(),
   /**
    * v0.23.0: operator-derived AES key for the PROFILE iNFT slot (scope
    * `anima-profile-v1`). 32-byte hex prefixed with 0x. Without this key the
@@ -31,6 +46,7 @@ export const GatewaySecretsSchema = z.object({
 })
 
 export type TelegramSecrets = z.infer<typeof TelegramSecretsSchema>
+export type WebappSecrets = z.infer<typeof WebappSecretsSchema>
 export type GatewaySecrets = z.infer<typeof GatewaySecretsSchema>
 
 export function parseGatewaySecrets(json: string): GatewaySecrets {

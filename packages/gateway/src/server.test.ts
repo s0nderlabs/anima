@@ -319,11 +319,40 @@ describe('harness HTTP server — chat + sync', () => {
     expect(r.status).toBe(409)
   })
 
-  test('POST /sync triggers runtime flush', async () => {
-    const r = await fetch(`${fix.base}/sync`, { method: 'POST' })
+  test('POST /sync (local mode) triggers runtime flush without a signature', async () => {
+    const local = await setupFixture({ trustLocal: true, sandboxId: 'sbx-sync-local' })
+    await provisionFixture(local)
+    const r = await fetch(`${local.base}/sync`, { method: 'POST' })
     expect(r.status).toBe(200)
     const body = (await r.json()) as { slots: unknown[] }
     expect(Array.isArray(body.slots)).toBe(true)
+    local.server.close()
+    local.session.approvals.stop()
+  })
+
+  test('POST /sync (sandbox) 200 with operator-signed body', async () => {
+    const sandboxFix = await setupFixture({ trustLocal: false, sandboxId: 'sbx-sync-signed' })
+    await provisionFixture(sandboxFix)
+    const ts = Date.now()
+    const hash = adminTickHash({ action: 'sync', ts, sandboxId: 'sbx-sync-signed' })
+    const sig = await privateKeyToAccount(sandboxFix.operatorPriv).signMessage({
+      message: { raw: hexToBytes(hash) },
+    })
+    const r = await fetch(`${sandboxFix.base}/sync`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ts, signature: sig }),
+    })
+    expect(r.status).toBe(200)
+    sandboxFix.server.close()
+    sandboxFix.session.approvals.stop()
+  })
+
+  test('POST /sync (sandbox) 401 without a signature', async () => {
+    const r = await fetch(`${fix.base}/sync`, { method: 'POST' })
+    expect(r.status).toBe(401)
+    const body = (await r.json()) as { reason?: string }
+    expect(body.reason).toMatch(/signature/)
   })
 })
 

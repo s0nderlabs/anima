@@ -214,8 +214,9 @@ export async function verifyChatSig(opts: VerifyChatOpts): Promise<VerifyResult>
  *   - 'autotopup-tick'  → POST /admin/autotopup/tick
  *   - 'profile-key'     → POST /admin/profile-key
  *   - 'pairing-approve' → POST /admin/pairing/approve
+ *   - 'sync'            → POST /sync (operator-signed over the web tunnel)
  */
-export type AdminAction = 'autotopup-tick' | 'profile-key' | 'pairing-approve'
+export type AdminAction = 'autotopup-tick' | 'profile-key' | 'pairing-approve' | 'sync'
 
 export function adminTickHash(opts: {
   action: AdminAction | string

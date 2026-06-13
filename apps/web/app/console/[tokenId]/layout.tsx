@@ -94,7 +94,7 @@ function DetailShell({ tokenId, children }: { tokenId: bigint; children: ReactNo
         <ConnectGate />
       ) : error ? (
         <div className="grid gap-3 pt-2">
-          <span className="kicker">AGENT · ACCESS</span>
+          <span className="kicker">Agent · Access</span>
           <p className="text-[15.5px] leading-[1.6] text-[var(--color-ink-2)]">{error}</p>
         </div>
       ) : (

@@ -152,6 +152,20 @@ jobs:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bun publish --access=public
 
+      # plugin-webapp must publish BEFORE gateway (gateway deps it via workspace:*).
+      - name: Publish @s0nderlabs/anima-plugin-webapp
+        working-directory: packages/plugin-webapp
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun publish --access=public
+
+      # relay is standalone infra (no internal deps); order is flexible.
+      - name: Publish @s0nderlabs/anima-relay
+        working-directory: packages/relay
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun publish --access=public
+
       - name: Publish @s0nderlabs/anima-gateway
         working-directory: packages/gateway
         env:
@@ -264,8 +278,11 @@ jobs:
             echo "  ✓ $bin → $(command -v "$bin")"
           done
           # Verify version of every installed @s0nderlabs/anima-* package.
-          # 6 packages total: cli + gateway + core + 3 plugins (telegram lives under deps).
-          for pkg in anima anima-gateway anima-core anima-plugin-comms anima-plugin-onchain anima-plugin-system anima-plugin-telegram; do
+          # cli + gateway + core + 4 plugins (telegram + webapp live under gateway deps).
+          # anima-relay is standalone infra (not a cli/gateway dep) so it is NOT
+          # installed transitively here — it is published + verified by the
+          # auto-discovered PACKAGES list above, not this global-install loop.
+          for pkg in anima anima-gateway anima-core anima-plugin-comms anima-plugin-onchain anima-plugin-system anima-plugin-telegram anima-plugin-webapp; do
             PKG_JSON="$HOME/.bun/install/global/node_modules/@s0nderlabs/${pkg}/package.json"
             if [ ! -f "$PKG_JSON" ]; then
               echo "::error::@s0nderlabs/${pkg} not installed (missing $PKG_JSON)"

@@ -11,7 +11,7 @@ export default async function DocsOverviewPage() {
   const groups = await getNavTree()
   return (
     <article className="min-w-0">
-      <DocsMobileNav groups={groups} activeSlug={null} activeTitle="Overview" activeGroup="DOCS" />
+      <DocsMobileNav groups={groups} activeSlug={null} activeTitle="Overview" activeGroup="Docs" />
       <header className="mt-6 flex flex-col gap-5 md:mt-0">
         <h1
           className="font-display text-[clamp(40px,5vw,72px)] font-light leading-[1.04] tracking-[-0.018em] text-[var(--color-ink)]"
@@ -32,7 +32,7 @@ export default async function DocsOverviewPage() {
             className="grid gap-6 border-t border-[var(--color-border)] pt-10 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-10"
           >
             <div className="flex flex-col gap-2">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.24em] text-[var(--color-ink-3)]">
+              <div className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
                 Chapter {String(gi + 1).padStart(2, '0')}
               </div>
               <div

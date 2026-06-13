@@ -38,5 +38,8 @@
   "dependencies": {
     "@0gfoundation/0g-ts-sdk": "1.2.6",
     "agent-browser": "^0.26.0"
+  },
+  "overrides": {
+    "viem": "2.48.11"
   }
 }

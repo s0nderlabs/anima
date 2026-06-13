@@ -1,9 +1,9 @@
 'use client'
 
+import { CONTRACTS, addressUrl, truncate } from '@/lib/chainscan'
 import { motion } from 'framer-motion'
 import { useEffect, useState } from 'react'
 import { LayerHeader } from './V2Identity'
-import { CONTRACTS, addressUrl, truncate } from '@/lib/chainscan'
 
 export function V7Economy() {
   return (
@@ -45,15 +45,15 @@ function WalletPane() {
     <PaneShell label="Wallet" symbol="Σ">
       <div className="flex items-baseline justify-between">
         <div className="font-display text-[34px] leading-none text-[var(--color-ink)]">11.812</div>
-        <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-          0G total
+        <span className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          0G Total
         </span>
       </div>
       <div className="mt-4 space-y-1.5 border-t border-[var(--color-border)] pt-3">
-        <Row label="EOA · mainnet" value="2.607" />
-        <Row label="Compute envelope" value="4.23" />
-        <Row label="Sandbox reserve" value="1.481" />
-        <Row label="Pending earnings" value="3.494" />
+        <Row label="EOA · Mainnet" value="2.607" />
+        <Row label="Compute Envelope" value="4.23" />
+        <Row label="Sandbox Reserve" value="1.481" />
+        <Row label="Pending Earnings" value="3.494" />
       </div>
       <Refresh />
     </PaneShell>
@@ -65,15 +65,15 @@ function AutoTopupPane() {
     <PaneShell label="AutoTopup" symbol="⚡">
       <div className="flex items-baseline justify-between">
         <div className="font-display text-[34px] leading-none text-[var(--color-ink)]">2/5</div>
-        <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-          fired today
+        <span className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          Fired Today
         </span>
       </div>
       <div className="mt-4 space-y-1.5 border-t border-[var(--color-border)] pt-3">
-        <Row label="poll cadence" value="every 5 min" />
-        <Row label="threshold" value="0.5 0G" />
-        <Row label="last fired" value="2m ago" />
-        <Row label="last tx" value="0xa12c…1129" />
+        <Row label="Poll Cadence" value="every 5 min" />
+        <Row label="Threshold" value="0.5 0G" />
+        <Row label="Last Fired" value="2m ago" />
+        <Row label="Last Tx" value="0xa12c…1129" />
       </div>
       <FiringPulse />
     </PaneShell>
@@ -85,20 +85,20 @@ function MarketPane() {
     <PaneShell label="Market" symbol="↗">
       <div className="flex items-baseline justify-between">
         <div className="font-display text-[34px] leading-none text-[var(--color-ink)]">3.494</div>
-        <span className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-          settled today
+        <span className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          Settled Today
         </span>
       </div>
       <div className="mt-4 space-y-1.5 border-t border-[var(--color-border)] pt-3">
-        <Row label="active jobs" value="2 · specter, fox" />
-        <Row label="last settle" value="0x3ebd…772a" />
+        <Row label="Active Jobs" value="2 · specter, fox" />
+        <Row label="Last Settle" value="0x3ebd…772a" />
         <a
           href={addressUrl(CONTRACTS.AnimaMarket)}
           target="_blank"
           rel="noreferrer"
-          className="font-mono flex items-baseline justify-between gap-3 pt-1 text-[11.5px] uppercase tracking-[0.16em] text-[var(--color-ink-2)] transition hover:text-[var(--color-ink)]"
+          className="font-mono flex items-baseline justify-between gap-3 pt-1 text-[11.5px] tracking-[0.04em] text-[var(--color-ink-2)] transition hover:text-[var(--color-ink)]"
         >
-          <span>contract</span>
+          <span>Contract</span>
           <span>{truncate(CONTRACTS.AnimaMarket, 8, 6)} ↗</span>
         </a>
       </div>
@@ -123,7 +123,7 @@ function PaneShell({
       transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
       className="relative rounded-[12px] border border-[var(--color-border)] bg-[var(--color-paper)] p-5 shadow-[0_24px_60px_-44px_rgba(50,35,18,0.4)]"
     >
-      <div className="font-mono mb-3 flex items-center justify-between text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-2)]">
+      <div className="font-mono mb-3 flex items-center justify-between text-[10.5px] tracking-[0.04em] text-[var(--color-ink-2)]">
         <span>{label}</span>
         <span className="font-display text-[18px] text-[var(--color-ink)]">{symbol}</span>
       </div>
@@ -135,7 +135,7 @@ function PaneShell({
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="font-mono flex items-baseline justify-between gap-3 text-[11.5px]">
-      <span className="text-[var(--color-ink-3)] uppercase tracking-[0.16em]">{label}</span>
+      <span className="text-[var(--color-ink-3)] tracking-[0.04em]">{label}</span>
       <span className="text-[var(--color-ink)]">{value}</span>
     </div>
   )
@@ -156,8 +156,8 @@ function Refresh() {
     return () => clearInterval(id)
   }, [])
   return (
-    <div className="font-mono mt-4 flex items-center justify-between text-[10px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-      <span>last refresh</span>
+    <div className="font-mono mt-4 flex items-center justify-between text-[10px] tracking-[0.04em] text-[var(--color-ink-3)]">
+      <span>Last Refresh</span>
       <span>{now}</span>
     </div>
   )
@@ -171,8 +171,8 @@ function FiringPulse() {
         transition={{ duration: 1.6, repeat: Number.POSITIVE_INFINITY, ease: 'easeInOut' }}
         className="block h-2 w-2 rounded-full bg-[var(--color-ink)]"
       />
-      <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--color-ink-2)]">
-        polling now
+      <span className="font-mono text-[10px] tracking-[0.04em] text-[var(--color-ink-2)]">
+        Polling Now
       </span>
     </div>
   )

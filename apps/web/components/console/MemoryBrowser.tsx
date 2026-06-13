@@ -173,8 +173,8 @@ export function MemoryBrowser({
   if (!files) {
     return (
       <div className="grid gap-3 pt-6">
-        <span className="font-mono text-[11.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
-          memory · unsealing
+        <span className="font-mono text-[11.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          Memory · Unsealing
         </span>
         <p className="text-[15.5px] leading-[1.6] text-[var(--color-ink-2)]">
           Pulling the encrypted index from 0G Storage and decrypting in this tab.
@@ -374,7 +374,7 @@ function FileDetail({
             <button
               type="button"
               onClick={() => setSelected(undefined)}
-              className="self-start font-mono text-[11px] uppercase tracking-[0.22em] text-[var(--color-ink-3)] transition-colors hover:text-[var(--color-ink)]"
+              className="self-start font-mono text-[11px] tracking-[0.04em] text-[var(--color-ink-3)] transition-colors hover:text-[var(--color-ink)]"
               title={`Back to ${label}`}
             >
               ← {label}
@@ -445,9 +445,7 @@ function PackedSiblingList({
   const [filter, setFilter] = useState('')
   const showFilter = totalFiles > 8
   const needle = filter.trim().toLowerCase()
-  const visibleSiblings = needle
-    ? siblings.filter(n => n.toLowerCase().includes(needle))
-    : siblings
+  const visibleSiblings = needle ? siblings.filter(n => n.toLowerCase().includes(needle)) : siblings
   const rootMatches = !needle || rootLabel.toLowerCase().includes(needle)
   const matchCount = visibleSiblings.length + (rootMatches ? 1 : 0)
   const chipBase =

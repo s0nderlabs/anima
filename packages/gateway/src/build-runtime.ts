@@ -66,6 +66,7 @@ import {
   parseBypassCommand,
   stripTelegramChannelEnvelope,
 } from '@s0nderlabs/anima-plugin-telegram'
+import type { WebappRuntimeContext } from '@s0nderlabs/anima-plugin-webapp'
 import type { Address, Hex } from 'viem'
 import type { ApprovalRelay } from './approval-relay'
 import type { EventHub } from './events'
@@ -437,7 +438,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
 
   // 4. Plugin filter + side-band ctxs (comms + onchain + telegram)
   const pluginNames = (config.plugins ?? ['system', 'comms', 'onchain']).filter(
-    p => p === 'system' || p === 'comms' || p === 'onchain' || p === 'telegram',
+    p => p === 'system' || p === 'comms' || p === 'onchain' || p === 'telegram' || p === 'webapp',
   )
 
   const inboundQueue: DeliveredMessage[] = []
@@ -584,6 +585,30 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     }
   }
 
+  // Web-app gateway side-band. Unlike telegram, the webapp plugin is a dumb
+  // reverse-tunnel: it forwards browser HTTP/SSE straight to THIS daemon's own
+  // gateway server (127.0.0.1:HARNESS_PORT, trustLocal=false → sigs enforced),
+  // so there is no dispatcher / approval bridge to wire — web chat reuses the
+  // existing /chat + ApprovalRelay paths. Config comes from the webapp secrets
+  // envelope, with an env fallback for local/dev runs.
+  let webapp: WebappRuntimeContext | undefined
+  {
+    const waSecret = opts.secrets?.webapp
+    const relayUrl = waSecret?.relayUrl ?? process.env.ANIMA_WEBAPP_RELAY_URL
+    const relayToken = waSecret?.relayToken ?? process.env.ANIMA_WEBAPP_RELAY_TOKEN
+    const relaySlug = waSecret?.agentId ?? process.env.ANIMA_WEBAPP_AGENT_ID
+    if (pluginNames.includes('webapp') && relayUrl && relayToken && relaySlug) {
+      const localPort = Number.parseInt(process.env.HARNESS_PORT ?? '8080', 10)
+      webapp = {
+        relayUrl,
+        relayToken,
+        agentId: relaySlug,
+        localEndpoint: `http://127.0.0.1:${localPort}`,
+        debug: process.env.ANIMA_WEBAPP_DEBUG === '1',
+      }
+    }
+  }
+
   const collectedListeners: Listener[] = []
   const skillsDisabled = { current: [] as string[] }
 
@@ -634,6 +659,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     comms,
     onchain,
     telegram,
+    webapp,
     delegateFactory,
     resolve: async name => {
       switch (name) {
@@ -645,6 +671,8 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
           return await import('@s0nderlabs/anima-plugin-onchain')
         case 'telegram':
           return await import('@s0nderlabs/anima-plugin-telegram')
+        case 'webapp':
+          return await import('@s0nderlabs/anima-plugin-webapp')
         default:
           throw new Error(`unknown first-party plugin: ${name}`)
       }

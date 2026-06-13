@@ -40,8 +40,8 @@ export function V4Memory() {
             <p className="max-w-md text-[15px] leading-relaxed text-[var(--color-ink-2)]">
               Memory is plain markdown on disk, encrypted to a key derived from the agent's own
               private key, written as a blob to 0G Storage, then anchored to the iNFT's
-              IntelligentData slot via on-chain hash. Public only to the operator, public forever
-              to the chain.
+              IntelligentData slot via on-chain hash. Public only to the operator, public forever to
+              the chain.
             </p>
           </div>
           <div className="lg:col-span-7">
@@ -80,10 +80,10 @@ function FileCard() {
         className="relative rounded-[10px] bg-[var(--color-paper)] p-6"
         style={{ boxShadow: 'var(--shadow-doc-asym)' }}
       >
-        <div className="font-mono mb-3 flex items-center justify-between text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+        <div className="font-mono mb-3 flex items-center justify-between text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
           <span>/agent/identity.md</span>
-          <span className="rounded-full border border-[var(--color-border)] bg-[var(--color-cream-warm)] px-2 py-0.5 text-[9px] tracking-[0.18em] text-[var(--color-ink-2)]">
-            ENCRYPTED
+          <span className="rounded-full border border-[var(--color-border)] bg-[var(--color-cream-warm)] px-2 py-0.5 text-[9px] tracking-[0.04em] text-[var(--color-ink-2)]">
+            Encrypted
           </span>
         </div>
 
@@ -94,12 +94,9 @@ function FileCard() {
         </pre>
 
         <div className="space-y-1.5 border-t border-[var(--color-border)] pt-3 text-[11.5px]">
-          <Row
-            label="encryption"
-            value="HKDF-SHA256(privkey,'memory-key/v1') · AES-256-GCM"
-          />
-          <Row label="storage root" value="0xa8b3…4e92" />
-          <Row label="slot · memory-index" value="anchored at tx 0x771a…c8e0" />
+          <Row label="Encryption" value="HKDF-SHA256(privkey,'memory-key/v1') · AES-256-GCM" />
+          <Row label="Storage Root" value="0xa8b3…4e92" />
+          <Row label="Slot · memory-index" value="anchored at tx 0x771a…c8e0" />
         </div>
       </div>
 
@@ -145,7 +142,7 @@ function ScrambleLine({ line, scrambled }: { line: string; scrambled: boolean })
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="font-mono flex items-baseline justify-between gap-3 text-[11.5px]">
-      <span className="text-[var(--color-ink-3)] uppercase tracking-[0.16em]">{label}</span>
+      <span className="text-[var(--color-ink-3)] tracking-[0.04em]">{label}</span>
       <span className="text-right text-[var(--color-ink)]">{value}</span>
     </div>
   )

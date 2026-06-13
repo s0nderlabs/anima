@@ -37,6 +37,7 @@
     "@s0nderlabs/anima-plugin-onchain": "workspace:*",
     "@s0nderlabs/anima-plugin-system": "workspace:*",
     "@s0nderlabs/anima-plugin-telegram": "workspace:*",
+    "@s0nderlabs/anima-plugin-webapp": "workspace:*",
     "viem": "^2.21.55",
     "zod": "^3.24.1"
   }

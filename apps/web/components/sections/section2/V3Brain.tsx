@@ -26,9 +26,9 @@ export function V3Brain() {
               Reasoning <span className="font-italic-serif italic">attested</span>, not trusted.
             </motion.h2>
             <p className="max-w-md text-[15px] leading-relaxed text-[var(--color-ink-2)]">
-              Every turn runs inside a TeeML enclave on 0G Compute. The agent gets back not just
-              the answer but a signed receipt , proof the inference happened on the model the
-              brain claimed to use, with the prompt the brain claimed to send.
+              Every turn runs inside a TeeML enclave on 0G Compute. The agent gets back not just the
+              answer but a signed receipt , proof the inference happened on the model the brain
+              claimed to use, with the prompt the brain claimed to send.
             </p>
           </div>
         </div>
@@ -54,8 +54,8 @@ function EnclaveCard() {
             'polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px)',
         }}
       >
-        <div className="font-mono mb-2 flex items-center justify-between text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
-          <span>TEE ENCLAVE · ATTESTATION</span>
+        <div className="font-mono mb-2 flex items-center justify-between text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          <span>TEE Enclave · Attestation</span>
           <Checkmark />
         </div>
         <div className="font-display text-[24px] leading-tight text-[var(--color-ink)]">
@@ -66,17 +66,17 @@ function EnclaveCard() {
         </div>
 
         <div className="mt-5 space-y-2 border-y border-[var(--color-border)] py-4 text-[12px]">
-          <Row label="signer" value="0x96fe…3e25" />
-          <Row label="sig hash" value="0xf2c9…78d4" />
-          <Row label="tee mode" value="TeeML · attested" />
-          <Row label="provider" value="0g-serving-broker v0.7.5" />
+          <Row label="Signer" value="0x96fe…3e25" />
+          <Row label="Sig Hash" value="0xf2c9…78d4" />
+          <Row label="TEE Mode" value="TeeML · attested" />
+          <Row label="Provider" value="0g-serving-broker v0.7.5" />
         </div>
 
         <div className="font-mono mt-4 flex items-baseline justify-between text-[11.5px] text-[var(--color-ink-3)]">
-          <span className="uppercase tracking-[0.18em]">this turn</span>
+          <span className="tracking-[0.04em]">This Turn</span>
           <span>
-            <span className="text-[var(--color-ink)]">0.0059</span> 0G ·
-            envelope <span className="text-[var(--color-ink)]">4.23</span> 0G
+            <span className="text-[var(--color-ink)]">0.0059</span> 0G · envelope{' '}
+            <span className="text-[var(--color-ink)]">4.23</span> 0G
           </span>
         </div>
       </div>
@@ -99,7 +99,7 @@ function EnclaveCard() {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="font-mono flex items-baseline justify-between gap-3 text-[11.5px]">
-      <span className="text-[var(--color-ink-3)] uppercase tracking-[0.16em]">{label}</span>
+      <span className="text-[var(--color-ink-3)] tracking-[0.04em]">{label}</span>
       <span className="text-[var(--color-ink)]">{value}</span>
     </div>
   )

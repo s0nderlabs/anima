@@ -1,0 +1,34 @@
+{
+  "name": "@s0nderlabs/anima-relay",
+  "version": "0.24.17",
+  "type": "module",
+  "description": "Dumb reverse-tunnel relay for anima — lets a browser reach an on-chain agent from anywhere; the daemon dials out, the relay only pipes signed bytes",
+  "license": "MIT",
+  "homepage": "https://github.com/s0nderlabs/anima",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s0nderlabs/anima.git",
+    "directory": "packages/relay"
+  },
+  "bugs": {
+    "url": "https://github.com/s0nderlabs/anima/issues"
+  },
+  "keywords": ["0g", "anima", "agent", "relay", "tunnel", "websocket", "gateway"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "bun": ">=1.1"
+  },
+  "files": ["src", "bin", "README.md"],
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "bin": {
+    "anima-relay": "./bin/relay.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "bun test",
+    "start": "bun bin/relay.ts"
+  }
+}

@@ -132,6 +132,7 @@ export class RealRuntime implements RuntimeAdapter {
     telegram: 'disabled',
     'a2a-inbox': 'disabled',
     'a2a-market': 'disabled',
+    webapp: 'disabled',
   }
 
   constructor(opts: RealRuntimeOpts) {
@@ -198,6 +199,11 @@ export class RealRuntime implements RuntimeAdapter {
       ? 'active'
       : 'disabled'
     this.#listenerStates['a2a-market'] = runtime.listeners.some(l => l.name === 'a2a-market')
+      ? 'active'
+      : 'disabled'
+    // webapp reverse-tunnel listener: 'active' when the relay-client registered
+    // (requires ctx.webapp, i.e. relay config present + plugins:[...,'webapp']).
+    this.#listenerStates.webapp = runtime.listeners.some(l => l.name === 'webapp-server')
       ? 'active'
       : 'disabled'
     this.#drainScanInterval = setInterval(() => {

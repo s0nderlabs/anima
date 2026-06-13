@@ -366,6 +366,36 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
         if (session.state !== 'Ready') {
           return send(res, 409, { error: 'not-ready', state: session.state })
         }
+        // /sync forces paid on-chain memory/activity anchoring. Over the public
+        // web tunnel (trustLocal=false) it MUST be operator-signed, exactly like
+        // /chat — otherwise anyone with the secret slug could drain gas. Local
+        // unix-socket callers (trustLocal=true, 0600 perm) are pre-trusted.
+        if (!trustLocal) {
+          const operator = session.operatorAddress
+          if (!operator) {
+            return send(res, 500, { error: 'operator-not-set' })
+          }
+          const body = (await readJson(req).catch(() => null)) as {
+            ts?: number
+            signature?: Hex
+          } | null
+          if (!body || typeof body.ts !== 'number' || !body.signature) {
+            return send(res, 401, {
+              error: 'unauthorized',
+              reason: 'sync requires {ts, signature} body signed by operator',
+            })
+          }
+          const verify = await verifyAdminTickSig({
+            action: 'sync',
+            ts: body.ts,
+            sandboxId: session.sandboxId,
+            signature: body.signature,
+            expectedOperator: operator,
+          })
+          if (!verify.ok) {
+            return send(res, 401, { error: 'unauthorized', reason: verify.reason })
+          }
+        }
         try {
           const result = await session.runtime.flushSync()
           return send(res, 200, result)

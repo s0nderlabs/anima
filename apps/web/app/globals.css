@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+@import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -185,7 +185,7 @@ html.dark {
     color: var(--color-ink);
   }
   body {
-    font-family: var(--font-body), 'Outfit', system-ui, sans-serif;
+    font-family: var(--font-body), "Outfit", system-ui, sans-serif;
     font-weight: 400;
     line-height: 1.55;
     letter-spacing: -0.005em;
@@ -199,10 +199,8 @@ html.dark {
      light cream and animates to dark over 280ms (the half-second
      flash). With the gate, first paint is instant and only subsequent
      toggle clicks crossfade. */
-  html[data-theme-ready='1'] body {
-    transition:
-      background-color 280ms ease,
-      color 280ms ease;
+  html[data-theme-ready="1"] body {
+    transition: background-color 280ms ease, color 280ms ease;
   }
   ::selection {
     background: var(--color-ink);
@@ -215,35 +213,34 @@ html.dark {
 }
 
 @utility font-display {
-  font-family: var(--font-display), 'Fraunces', serif;
+  font-family: var(--font-display), "Fraunces", serif;
   font-optical-sizing: auto;
 }
 @utility font-italic-serif {
-  font-family: var(--font-italic), 'Instrument Serif', serif;
+  font-family: var(--font-italic), "Instrument Serif", serif;
   font-style: italic;
 }
 @utility font-body {
-  font-family: var(--font-body), 'Outfit', system-ui, sans-serif;
+  font-family: var(--font-body), "Outfit", system-ui, sans-serif;
 }
 @utility font-mono {
-  font-family: var(--font-mono), 'Geist Mono', ui-monospace, monospace;
+  font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace;
   letter-spacing: 0.005em;
 }
 @utility font-pixel {
-  font-family: var(--font-pixel), 'Geist Mono', ui-monospace, monospace;
-  font-feature-settings: 'tnum' 1;
+  font-family: var(--font-pixel), "Geist Mono", ui-monospace, monospace;
+  font-feature-settings: "tnum" 1;
 }
 @utility font-wordmark {
-  font-family: var(--font-wordmark), 'Cal Sans', system-ui, sans-serif;
+  font-family: var(--font-wordmark), "Cal Sans", system-ui, sans-serif;
   font-weight: 400;
   letter-spacing: -0.02em;
 }
 
 @utility kicker {
-  font-family: var(--font-mono), 'Geist Mono', ui-monospace, monospace;
+  font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace;
   font-size: 11.5px;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--color-ink-2);
   display: inline-flex;
   align-items: center;
@@ -260,6 +257,32 @@ html.dark {
   overflow: hidden;
 }
 
+/* Chat loading vocabulary — one shimmer identity for thinking / reading-chain /
+   data-fetch placeholders. Promoted here (out of ThinkingIndicator) so the
+   keyframe survives framer-motion wrapping and isn't re-declared per component.
+   --shimmer-duration lets a caller pick a calm (4.5s) vs active (2s) pace. */
+@keyframes anima-thinking-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.anima-thinking-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-ink-3) 0%,
+    var(--color-ink) 50%,
+    var(--color-ink-3) 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: anima-thinking-shimmer var(--shimmer-duration, 4.5s) linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -269,4 +292,84 @@ html.dark {
     transition-duration: 0.001s !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Editorial restyle of Streamdown assistant markdown (consumed by
+   components/console/chat/MarkdownRenderer.tsx via the .anima-md wrapper).
+   Static, so it lives here once instead of being re-emitted as an inline
+   <style> on every render and every concurrent message instance. */
+.anima-md {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-ink);
+}
+.anima-md [data-streamdown="code-block"] {
+  margin: 0.75rem 0;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--color-border) !important;
+  background-color: var(--color-paper);
+}
+.anima-md [data-streamdown="code-block-header"] {
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0.5rem 0.9rem;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  color: var(--color-ink-3);
+}
+.anima-md [data-streamdown="code-block-header"]:has(span:empty) {
+  display: none !important;
+}
+.anima-md [data-streamdown="code-block-body"] {
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  margin: 0;
+  padding: 0.5rem 0.9rem 0.9rem;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.anima-md [data-streamdown="code-block-body"] code {
+  background: transparent !important;
+  padding: 0;
+  display: block;
+  font-family: var(--font-mono);
+}
+.dark .anima-md [data-streamdown="code-block-body"] code {
+  filter: brightness(1.7);
+}
+.anima-md code:not([class*="language-"]) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  background-color: color-mix(in oklab, var(--color-ink) 5%, transparent);
+  color: var(--color-ink-2);
+}
+.anima-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-feature-settings: "tnum" 1;
+  margin: 0.75rem 0;
+}
+.anima-md th,
+.anima-md td {
+  border: 1px solid var(--color-border);
+  padding: 0.4rem 0.7rem;
+  text-align: left;
+}
+.anima-md thead {
+  background: color-mix(in oklab, var(--color-ink) 4%, transparent);
+}
+.anima-md [data-streamdown="mermaid-block"] {
+  font-family: var(--font-body);
+}
+.dark .anima-md [data-streamdown="mermaid-block"] svg {
+  filter: invert(0.92) hue-rotate(180deg) saturate(0.85) brightness(0.95) !important;
 }

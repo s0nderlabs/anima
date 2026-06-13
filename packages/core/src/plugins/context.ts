@@ -115,6 +115,12 @@ export interface PluginContext {
    * `TelegramRuntimeContext` and passes it; the plugin casts on read.
    */
   telegram?: unknown
+  /**
+   * Web-app gateway side-band for plugin-webapp. Same opaque pattern; holds the
+   * relay URL/token + routing slug + local gateway endpoint the reverse-tunnel
+   * client needs. Typed as `WebappRuntimeContext` in the plugin, `unknown` here.
+   */
+  webapp?: unknown
 }
 
 export interface NativePlugin {
@@ -152,6 +158,8 @@ export interface PluginLoaderDeps {
   onchain?: unknown
   /** Phase 12 side-band runtime context for plugin-telegram. Opaque to core. */
   telegram?: unknown
+  /** Web-app gateway side-band runtime context for plugin-webapp. Opaque to core. */
+  webapp?: unknown
   /**
    * Resolver for `name` → ESM module path. Defaults to dynamic import of
    * `@s0nderlabs/anima-plugin-<name>`. Tests pass a stub.
@@ -186,6 +194,7 @@ export async function loadPlugins(
     comms: deps.comms,
     onchain: deps.onchain,
     telegram: deps.telegram,
+    webapp: deps.webapp,
   }
   for (const name of names) {
     try {

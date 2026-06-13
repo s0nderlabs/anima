@@ -27,9 +27,7 @@ export function ClosingCta() {
       />
       <div className="absolute inset-0 -z-10 bg-gradient-to-b from-[var(--color-cream-warm)]/60 via-transparent to-[var(--color-cream-warm)]/80" />
 
-      <span className="kicker mx-auto justify-center">
-        FINIS · CHAPTER IV
-      </span>
+      <span className="kicker mx-auto justify-center">Finis · Chapter IV</span>
       <h2 className="font-display mt-6 text-[clamp(40px,6vw,84px)] font-light leading-[0.98] tracking-[-0.02em] text-[var(--color-ink)]">
         Run a <span className="font-italic-serif italic">sovereign</span> agent.
       </h2>
@@ -51,9 +49,9 @@ export function ClosingCta() {
           href="https://github.com/s0nderlabs/anima"
           target="_blank"
           rel="noreferrer"
-          className="font-mono text-[12px] uppercase tracking-[0.22em] text-[var(--color-ink-2)] underline-offset-4 hover:underline"
+          className="font-mono text-[12px] tracking-[0.04em] text-[var(--color-ink-2)] underline-offset-4 hover:underline"
         >
-          inspect the source ↗
+          Inspect the Source ↗
         </Link>
       </div>
     </motion.div>

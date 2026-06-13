@@ -1,5 +1,6 @@
 'use client'
 
+import { zgMainnet } from '@/lib/chain/chain'
 import { fetchSlots } from '@/lib/chain/inft'
 import { decryptMemoryToText } from '@/lib/crypto/memory'
 import { shortHash } from '@/lib/format'
@@ -9,7 +10,6 @@ import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
 import { usePublicClient } from 'wagmi'
-import { zgMainnet } from '@/lib/chain/chain'
 
 const brainComponents: Components = {
   p: ({ children }) => (
@@ -68,11 +68,12 @@ type ActivityEntry = {
 }
 
 type AutoTopupKind = 'topup-fired' | 'topup-failed' | 'wallet-low'
-const AUTO_TOPUP_STATUS: Record<AutoTopupKind, { label: string; tone: 'ok' | 'failed' | 'warn' }> = {
-  'topup-fired': { label: 'ok', tone: 'ok' },
-  'topup-failed': { label: 'failed', tone: 'failed' },
-  'wallet-low': { label: 'low', tone: 'warn' },
-}
+const AUTO_TOPUP_STATUS: Record<AutoTopupKind, { label: string; tone: 'ok' | 'failed' | 'warn' }> =
+  {
+    'topup-fired': { label: 'ok', tone: 'ok' },
+    'topup-failed': { label: 'failed', tone: 'failed' },
+    'wallet-low': { label: 'low', tone: 'warn' },
+  }
 
 type LoadState =
   | { kind: 'loading' }
@@ -123,7 +124,7 @@ export function ActivityFeed({
   if (state.kind === 'loading') {
     return (
       <ActivityShell intro="Pulling the encrypted log from 0G Storage.">
-        <p className="font-mono text-[12.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+        <p className="font-mono text-[12.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
           Unsealing
         </p>
       </ActivityShell>
@@ -156,7 +157,7 @@ export function ActivityFeed({
       {grouped?.map((group, gi) => (
         <section key={group.label} className="grid gap-5">
           <div className="flex items-center gap-4">
-            <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+            <span className="font-mono text-[11px] tracking-[0.04em] text-[var(--color-ink-3)]">
               {group.label}
             </span>
             <div className="h-px flex-1 bg-[var(--color-border)]" />
@@ -274,7 +275,9 @@ function renderEntry(entry: ActivityEntry) {
             ↳
           </span>
           {d.name ?? 'tool'}{' '}
-          <span className={ok ? '' : 'underline decoration-[var(--color-ink)] text-[var(--color-ink)]'}>
+          <span
+            className={ok ? '' : 'underline decoration-[var(--color-ink)] text-[var(--color-ink)]'}
+          >
             {ok ? 'ok' : 'failed'}
           </span>
           <span className="text-[var(--color-ink-3)]"> · {summary}</span>
@@ -335,7 +338,7 @@ function renderEntry(entry: ActivityEntry) {
           </span>
           <span className="min-w-0 flex-1 truncate text-[var(--color-ink-3)]">{message}</span>
           <span
-            className={`shrink-0 w-[64px] whitespace-nowrap text-[11px] uppercase tracking-[0.16em] ${
+            className={`shrink-0 w-[64px] whitespace-nowrap text-[11px] tracking-[0.04em] ${
               status.tone === 'ok'
                 ? 'text-[var(--color-ink-3)]'
                 : status.tone === 'failed'
@@ -350,7 +353,7 @@ function renderEntry(entry: ActivityEntry) {
     }
     default:
       return (
-        <span className="font-mono text-[12.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
+        <span className="font-mono text-[12.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
           {entry.kind}
         </span>
       )
@@ -379,7 +382,7 @@ function groupByHour(entries: ActivityEntry[]) {
   let currentKey = ''
   for (const entry of entries) {
     const d = new Date(entry.ts)
-    const date = d.toLocaleString([], { month: 'short', day: 'numeric' }).toUpperCase()
+    const date = d.toLocaleString([], { month: 'short', day: 'numeric' })
     const hour = `${String(d.getHours()).padStart(2, '0')}:00`
     const label = `${date} · ${hour}`
     if (label !== currentKey) {
@@ -406,7 +409,8 @@ function summarizeArgs(v: unknown): string {
     // Skip noise: empty arrays/objects/null/undefined.
     if (val === null || val === undefined) continue
     if (Array.isArray(val) && val.length === 0) continue
-    if (typeof val === 'object' && !Array.isArray(val) && Object.keys(val as object).length === 0) continue
+    if (typeof val === 'object' && !Array.isArray(val) && Object.keys(val as object).length === 0)
+      continue
     parts.push(`${k}=${prettyArgValue(val)}`)
     if (parts.join(', ').length > 80) break
   }
@@ -468,7 +472,9 @@ function ToolPairRow({ entry }: { entry: ActivityEntry }) {
   const name = call?.name ?? 'tool'
   const args = call?.args
   const argsHas =
-    args !== undefined && args !== null && !(typeof args === 'object' && Object.keys(args as object).length === 0)
+    args !== undefined &&
+    args !== null &&
+    !(typeof args === 'object' && Object.keys(args as object).length === 0)
   const argsShort = argsHas ? summarizeArgs(args) : ''
   const hasResult = !!result
   const ok = !result || result.ok !== false
@@ -498,7 +504,7 @@ function ToolPairRow({ entry }: { entry: ActivityEntry }) {
           {!argsShort && <span className="min-w-0 flex-1" aria-hidden />}
           {hasResult && (
             <span
-              className={`shrink-0 w-[64px] whitespace-nowrap font-mono text-[11px] uppercase tracking-[0.16em] ${
+              className={`shrink-0 w-[64px] whitespace-nowrap font-mono text-[11px] tracking-[0.04em] ${
                 ok
                   ? 'text-[var(--color-ink-3)]'
                   : 'text-[var(--color-ink)] underline decoration-[var(--color-border-strong)] underline-offset-2'
@@ -523,11 +529,7 @@ function ToolPairRow({ entry }: { entry: ActivityEntry }) {
                 {hasResult && result && (
                   <ExpandBlock
                     label={ok ? 'result' : 'error'}
-                    body={
-                      ok
-                        ? asResultText(result.data) || '(empty)'
-                        : (result.error ?? 'failed')
-                    }
+                    body={ok ? asResultText(result.data) || '(empty)' : (result.error ?? 'failed')}
                     tone={ok ? 'default' : 'failed'}
                   />
                 )}
@@ -551,7 +553,7 @@ function ExpandBlock({
 }) {
   return (
     <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-4">
-      <p className="pt-[3px] font-mono text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+      <p className="pt-[3px] font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
         {label}
       </p>
       <pre

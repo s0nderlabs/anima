@@ -1,13 +1,20 @@
 'use client'
 
-import { motion } from 'framer-motion'
-import { useEffect, useState } from 'react'
-import Image from 'next/image'
-import { ENIGMA, SNAPSHOT_TAKEN_AT } from '@/lib/snapshot'
 import { CONTRACTS, addressUrl } from '@/lib/chainscan'
+import { ENIGMA, SNAPSHOT_TAKEN_AT } from '@/lib/snapshot'
+import { motion } from 'framer-motion'
+import Image from 'next/image'
+import { useEffect, useState } from 'react'
 
 const NODES = [
-  { id: 'agentNFT', label: 'AnimaAgentNFT', sub: 'iNFT · ERC-7857', x: 590, y: 80, role: 'identity' },
+  {
+    id: 'agentNFT',
+    label: 'AnimaAgentNFT',
+    sub: 'iNFT · ERC-7857',
+    x: 590,
+    y: 80,
+    role: 'identity',
+  },
   { id: 'storage', label: '0G Storage', sub: 'memory + activity', x: 130, y: 220, role: 'memory' },
   { id: 'compute', label: '0G Compute', sub: 'TeeML · GLM-5', x: 1050, y: 220, role: 'brain' },
   { id: 'inbox', label: 'AnimaInbox', sub: 'A2A · ECIES', x: 200, y: 540, role: 'comms' },
@@ -39,17 +46,17 @@ export function Mindmap() {
     <div className="relative">
       <div className="mb-10 flex items-end justify-between gap-6">
         <div>
-          <div className="kicker mb-3">CHAPTER · III</div>
+          <div className="kicker mb-3">Chapter · III</div>
           <h2 className="font-display max-w-[680px] text-[clamp(40px,5.4vw,72px)] font-light leading-[1.02] tracking-[-0.018em] text-[var(--color-ink)]">
             Sovereignty, <span className="font-italic-serif italic">proven</span>.
           </h2>
           <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-[var(--color-ink-2)]">
-            Every line on this graph is a 0G primitive. Not a brand-name VPS, not someone's
-            laptop, not a daemon babysat by an operator. Just protocol , alive, attesting, anchoring.
+            Every line on this graph is a 0G primitive. Not a brand-name VPS, not someone's laptop,
+            not a daemon babysat by an operator. Just protocol , alive, attesting, anchoring.
           </p>
         </div>
-        <span className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1.5 text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-          ↻ snapshot · {new Date(SNAPSHOT_TAKEN_AT).toUTCString().replace('GMT', 'UTC')}
+        <span className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1.5 text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+          ↻ Snapshot · {new Date(SNAPSHOT_TAKEN_AT).toUTCString().replace('GMT', 'UTC')}
         </span>
       </div>
 
@@ -85,14 +92,23 @@ export function Mindmap() {
               <stop offset="60%" stopColor="var(--color-ink)" stopOpacity="0.05" />
               <stop offset="100%" stopColor="var(--color-ink)" stopOpacity="0" />
             </radialGradient>
-            <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <marker
+              id="arrow"
+              viewBox="0 0 10 10"
+              refX="6"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto"
+            >
               <path d="M 0 0 L 8 5 L 0 10 z" fill="var(--color-ink-2)" />
             </marker>
           </defs>
 
           {/* Edges */}
           {EDGES.map((edge, i) => {
-            const fromPos = edge.from === 'enigma' ? ENIGMA_POS : NODES.find(n => n.id === edge.from)!
+            const fromPos =
+              edge.from === 'enigma' ? ENIGMA_POS : NODES.find(n => n.id === edge.from)!
             const toPos = edge.to === 'enigma' ? ENIGMA_POS : NODES.find(n => n.id === edge.to)!
             const isActive =
               !hovered ||
@@ -101,7 +117,11 @@ export function Mindmap() {
               (hovered === 'enigma' && (edge.from === 'enigma' || edge.to === 'enigma'))
             const path = curvedPath(fromPos.x, fromPos.y, toPos.x, toPos.y)
             return (
-              <g key={`${edge.from}-${edge.to}-${i}`} opacity={isActive ? 1 : 0.18} style={{ transition: 'opacity 0.3s' }}>
+              <g
+                key={`${edge.from}-${edge.to}-${i}`}
+                opacity={isActive ? 1 : 0.18}
+                style={{ transition: 'opacity 0.3s' }}
+              >
                 <motion.path
                   d={path}
                   stroke="var(--color-ink-2)"
@@ -155,8 +175,8 @@ export function Mindmap() {
               className="pointer-events-none"
             >
               <div className="flex h-full flex-col gap-1 px-5 py-3 text-[11px] text-[var(--color-ink)]">
-                <div className="font-mono flex items-center justify-between text-[9.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-                  <span>token #{ENIGMA.iNFT} · enigma</span>
+                <div className="font-mono flex items-center justify-between text-[9.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+                  <span>Token #{ENIGMA.iNFT} · enigma</span>
                   <AlivePulseDot />
                 </div>
                 <div className="font-display mt-0.5 text-[18px] font-medium leading-none text-[var(--color-ink)]">
@@ -267,8 +287,10 @@ function NodeShape({ node }: { node: (typeof NODES)[number] }) {
       />
       <foreignObject x={node.x - w / 2} y={node.y - h / 2} width={w} height={h}>
         <div className="flex h-full flex-col items-center justify-center px-3 py-2 text-center">
-          <span className="font-display text-[14px] leading-none text-[var(--color-ink)]">{node.label}</span>
-          <span className="font-mono mt-1 text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-3)]">
+          <span className="font-display text-[14px] leading-none text-[var(--color-ink)]">
+            {node.label}
+          </span>
+          <span className="font-mono mt-1 text-[10px] tracking-[0.04em] text-[var(--color-ink-3)]">
             {node.sub}
           </span>
         </div>
@@ -301,7 +323,7 @@ function Uptime() {
   const s = delta % 60
   return (
     <div className="font-mono mt-1 flex items-baseline justify-between text-[10px] text-[var(--color-ink-2)]">
-      <span className="uppercase tracking-[0.18em]">uptime</span>
+      <span className="tracking-[0.04em]">Uptime</span>
       <span className="text-[var(--color-ink)]">
         {h}h {String(m).padStart(2, '0')}m {String(s).padStart(2, '0')}s
       </span>
@@ -312,9 +334,7 @@ function Uptime() {
 function Pill({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-cream)]/55 px-1.5 py-1 text-center">
-      <div className="text-[8.5px] uppercase tracking-[0.18em] text-[var(--color-ink-3)]">
-        {label}
-      </div>
+      <div className="text-[8.5px] tracking-[0.04em] text-[var(--color-ink-3)]">{label}</div>
       <div className="text-[10.5px] text-[var(--color-ink)]">{value}</div>
     </div>
   )
