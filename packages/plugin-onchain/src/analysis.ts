@@ -59,7 +59,7 @@ function saveFourByteCache(agentDir: string, cache: FourByteCacheFile): void {
   writeFileSync(path, JSON.stringify(cache, null, 2))
 }
 
-interface FourByteResult {
+export interface FourByteResult {
   text_signature: string
   hex_signature: string
   bytes_signature: string
@@ -70,7 +70,7 @@ interface FourByteResult {
  * register PascalCase or all-caps names whose hashes collide with real
  * selectors; filter those out, then prefer fewer args + shorter names.
  */
-function pickCanonical(results: FourByteResult[]): string | null {
+export function pickCanonical(results: FourByteResult[]): string | null {
   if (results.length === 0) return null
   const scored = results
     .map(r => {

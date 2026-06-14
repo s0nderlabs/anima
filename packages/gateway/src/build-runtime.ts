@@ -160,7 +160,12 @@ export interface BuiltRuntime {
   ) => { ok: true; userId: string; userName: string } | { ok: false; reason: string }
 }
 
-const PERMISSION_MODE_MAP: Record<NonNullable<RuntimeConfig['permissions']>, PermissionMode> = {
+// Exported for the harness-drive integration test (test/integration/harness-drive):
+// the test wires the real permission gate exactly as buildAnimaRuntime does.
+export const PERMISSION_MODE_MAP: Record<
+  NonNullable<RuntimeConfig['permissions']>,
+  PermissionMode
+> = {
   off: 'off',
   prompt: 'prompt',
   strict: 'strict',
@@ -178,7 +183,12 @@ export function resolveAgentName(subname: string | null | undefined, agentId: st
   return trimmed.length > 0 ? trimmed : `agent-${agentId.slice(0, 8)}`
 }
 
-function describePermissionCheck(call: { name: string; args: unknown }): PermissionRequest | null {
+// Exported for the harness-drive integration test: this maps a tool call to the
+// PermissionRequest the gate evaluates, the real decision logic under test.
+export function describePermissionCheck(call: {
+  name: string
+  args: unknown
+}): PermissionRequest | null {
   const a = (call.args ?? {}) as Record<string, unknown>
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
   const optStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)

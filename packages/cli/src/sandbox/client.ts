@@ -397,7 +397,9 @@ export class SandboxClient {
   }
 }
 
-function parseSseChunk(chunk: string): ParsedSseEvent | null {
+// Exported for the SSE wire-format golden test (test/integration/sse-contract):
+// must stay able to decode the gateway's ssePayload output byte-for-byte.
+export function parseSseChunk(chunk: string): ParsedSseEvent | null {
   let id: number | null = null
   let kind: GatewayEventKind | null = null
   let dataLine = ''

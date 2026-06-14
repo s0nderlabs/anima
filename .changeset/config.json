@@ -6,10 +6,13 @@
     [
       "@s0nderlabs/anima",
       "@s0nderlabs/anima-core",
-      "@s0nderlabs/anima-harness",
+      "@s0nderlabs/anima-gateway",
       "@s0nderlabs/anima-plugin-comms",
       "@s0nderlabs/anima-plugin-onchain",
-      "@s0nderlabs/anima-plugin-system"
+      "@s0nderlabs/anima-plugin-system",
+      "@s0nderlabs/anima-plugin-telegram",
+      "@s0nderlabs/anima-plugin-webapp",
+      "@s0nderlabs/anima-relay"
     ]
   ],
   "linked": [],

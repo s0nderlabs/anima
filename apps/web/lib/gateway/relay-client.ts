@@ -179,7 +179,7 @@ export class RelayGatewayClient {
   }
 }
 
-function parseSseChunk(chunk: string): ParsedSseEvent | null {
+export function parseSseChunk(chunk: string): ParsedSseEvent | null {
   let id: number | null = null
   let kind: string | null = null
   let dataLine = ''

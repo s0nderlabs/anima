@@ -70,6 +70,19 @@ jobs:
       - name: Forge tests
         run: forge test
 
+      # Defense-in-depth before the irreversible publish: the web surface and the
+      # cross-package integration seam are gated at PR-time, but re-run them here
+      # so a tag can never publish an artifact that fails them. Same commands as
+      # ci.yml; deterministic, no live 0G.
+      - name: Web typecheck + tests + build
+        run: |
+          bun run web:typecheck
+          bun test ./apps/web
+          bun run web:build
+
+      - name: Integration tests (relay+tunnel+gateway, EIP-191 parity, SSE, harness)
+        run: bun run test:integration
+
       # bun publish does NOT honor `~/.npmrc` reliably on CI runners (verified
       # silently broken on v0.16.3 manual recovery: workflow reported success
       # but every publish step output `error: missing authentication`, masked
@@ -295,7 +308,38 @@ jobs:
             fi
             echo "  ✓ @s0nderlabs/${pkg}@${INSTALLED_VERSION}"
           done
-          echo "Smoke test passed: 7 packages installed + bins resolve at ${PKG_VERSION}"
+          # BOOT PROBE: actually EXECUTE the installed binaries, not just check
+          # presence. Every package ships RAW TypeScript (main -> ./src/index.ts),
+          # so a broken transitive import, a missing runtime dep, or a top-level
+          # throw passes every presence/version check above yet bricks every
+          # fresh install + npm-bootstrap sandbox + `bun add -g` upgrade. Running
+          # the bin loads the real import graph and surfaces that class here.
+          echo "Boot-probing installed binaries..."
+          if ! anima help 2>&1 | grep -q 'Commands:'; then
+            echo "::error::anima CLI failed to boot (\`anima help\` did not print 'Commands:')"
+            anima help 2>&1 | head -30
+            exit 1
+          fi
+          echo "  ✓ anima help booted (CLI + transitive gateway/core/plugins import graph)"
+          # Relay is the load-bearing binary for the web gateway and is otherwise
+          # never executed at release time. Install it standalone, start it on an
+          # OS-assigned port, confirm it binds, then stop it.
+          for attempt in 1 2 3; do
+            rm -rf "$HOME/.bun/install/cache/@s0nderlabs"
+            if bun add -g "@s0nderlabs/anima-relay@${PKG_VERSION}"; then break; fi
+            [ "$attempt" -lt 3 ] && { echo "::warning::relay install attempt $attempt failed; retrying"; sleep 15; } || { echo "::error::anima-relay install failed at ${PKG_VERSION}"; exit 1; }
+          done
+          RELAY_PORT=0 anima-relay > /tmp/anima-relay-boot.log 2>&1 &
+          RELAY_PID=$!
+          for _ in $(seq 1 20); do grep -q 'listening' /tmp/anima-relay-boot.log && break; sleep 0.5; done
+          kill "$RELAY_PID" 2>/dev/null || true
+          if ! grep -q 'listening' /tmp/anima-relay-boot.log; then
+            echo "::error::anima-relay failed to boot + bind a port"
+            cat /tmp/anima-relay-boot.log
+            exit 1
+          fi
+          echo "  ✓ anima-relay booted + bound a port"
+          echo "Smoke test passed: packages installed, bins resolve AND boot at ${PKG_VERSION}"
 
       - name: Create GitHub release
         env:

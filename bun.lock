@@ -169,6 +169,21 @@
         "anima-relay": "./bin/relay.ts",
       },
     },
+    "test/integration": {
+      "name": "@s0nderlabs/anima-integration-tests",
+      "version": "0.0.0",
+      "dependencies": {
+        "@s0nderlabs/anima-core": "workspace:*",
+        "@s0nderlabs/anima-gateway": "workspace:*",
+        "@s0nderlabs/anima-plugin-comms": "workspace:*",
+        "@s0nderlabs/anima-plugin-onchain": "workspace:*",
+        "@s0nderlabs/anima-plugin-system": "workspace:*",
+        "@s0nderlabs/anima-plugin-telegram": "workspace:*",
+        "@s0nderlabs/anima-plugin-webapp": "workspace:*",
+        "@s0nderlabs/anima-relay": "workspace:*",
+        "viem": "2.48.11",
+      },
+    },
   },
   "overrides": {
     "viem": "2.48.11",
@@ -639,6 +654,8 @@
     "@s0nderlabs/anima-core": ["@s0nderlabs/anima-core@workspace:packages/core"],
 
     "@s0nderlabs/anima-gateway": ["@s0nderlabs/anima-gateway@workspace:packages/gateway"],
+
+    "@s0nderlabs/anima-integration-tests": ["@s0nderlabs/anima-integration-tests@workspace:test/integration"],
 
     "@s0nderlabs/anima-plugin-comms": ["@s0nderlabs/anima-plugin-comms@workspace:packages/plugin-comms"],
 

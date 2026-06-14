@@ -72,7 +72,10 @@ function parseClientKind(url: string): SubscriberKind {
   return 'other'
 }
 
-function ssePayload(event: GatewayEvent): string {
+// Exported for the SSE wire-format golden test (test/integration/sse-contract):
+// this exact string is re-decoded by hand-rolled parsers in the TUI and the web
+// client, so the format is a cross-surface contract. Keep it the single producer.
+export function ssePayload(event: GatewayEvent): string {
   return `id: ${event.seq}\nevent: ${event.kind}\ndata: ${JSON.stringify({ ts: event.ts, data: event.data })}\n\n`
 }
 
