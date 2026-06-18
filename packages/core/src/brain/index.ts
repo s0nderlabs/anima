@@ -39,6 +39,29 @@ export {
   previewToolArgs,
   inferToolOk,
 } from './og-compute'
+export type { CompletionTransport, ListedService } from './completion-transport'
+export { DirectTransport, type DirectTransportOpts, type Broker } from './direct-transport'
+export {
+  RouterTransport,
+  type RouterTransportOpts,
+  RouterAuthExpiredError,
+  RouterCreditError,
+  buildRouterTransport,
+} from './router-transport'
+export {
+  headlessMint,
+  requestNonce,
+  signin,
+  buildAndSignSiwe,
+  mintManagementKey,
+  mintApiKey,
+  listRouterModels,
+  RouterAuthError,
+  DEFAULT_ROUTER_BASE_URL,
+  ROUTER_SIWE_DOMAIN,
+  MANAGEMENT_KEY_SCOPES,
+  type HeadlessMintResult,
+} from './router-auth'
 export {
   openComputeLedger,
   getLedgerBalance,

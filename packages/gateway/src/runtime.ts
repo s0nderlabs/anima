@@ -10,8 +10,17 @@ import type { EventHub } from './events'
 export interface RuntimeConfig {
   network: '0g-mainnet' | '0g-testnet'
   brain: {
-    provider: Address
+    /** Direct provider EOA. `null` for a Router agent (it selects a model, not a provider). */
+    provider: Address | null
     model: string
+    /**
+     * v2 (Router brain): `'router'` routes inference through the 0G Router
+     * (OpenAI-compatible, Bearer sk-) instead of the serving-broker. Absent or
+     * `'direct'` keeps the serving-broker path. See `resolveProviderKind`.
+     */
+    providerKind?: 'direct' | 'router'
+    /** Router-only config (never the sk- secret). Ignored unless providerKind === 'router'. */
+    router?: { baseUrl?: string; paymentLayer?: string; managementKeyRef?: string }
     /** v0.20.0: max output tokens per turn (default 4096). */
     maxOutputTokens?: number
     /** v0.20.0: model context window for compaction trigger (default 1_000_000). */

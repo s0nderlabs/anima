@@ -4,6 +4,31 @@ All notable changes to the anima monorepo are tracked per-package via [changeset
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-06-18
+
+### Added
+
+- **Opt-in 0G Router brain** as a second inference door, behind a provider-agnostic `CompletionTransport` seam. The default Direct path (0G serving-broker, EIP-712 per-request vouchers, drainable on-chain ledger) is unchanged and stays the default; setting `brain.providerKind: 'router'` routes inference through the OpenAI-compatible `router-api.0g.ai/v1` gateway instead.
+- **Sovereign Router auth.** The agent self-signs a headless SIWE message with its own private key to mint its own `mk-`/`sk-` keys (no human-dashboard key). The `sk-` is sealed under an operator-signature scope (sibling encrypted blob, same pattern as the telegram secret), regenerable, and never written on-chain.
+- **`anima topup --router N`** funds the prepaid Router Payment Layer credit (mainnet only). Guarded so a Direct agent or a testnet config is rejected before any signer loads.
+- **Router model selection** at `anima init` / `anima model`, with Router-aware status and funding guidance. Router agents skip the compute-ledger prompt (they fund credit instead).
+
+### Changed
+
+- `OGComputeBrain` now dispatches through `DirectTransport` (default) or `RouterTransport`; `resolveProviderKind(brain)` returns `'router'` only on an explicit `providerKind: 'router'`, else `'direct'`. The Direct completion path is byte-identical to before the seam.
+- `redactEnv` now denies `OG_ROUTER_*` (Bearer `sk-`/`mk-`, wallet JWT) so Router credentials never reach a tool environment.
+
+### Safety
+
+- Router Payment Layer deposits are non-recoverable, so every money path is conservative: auto-topup is explicit opt-in (`economy.autoTopup.enabled`), deposits wait for the receipt with an in-flight guard against double-deposit on a stale balance, sub-minimum/NaN amounts are rejected before any RPC, credit errors are scoped to 4xx, and Router is hard-refused in 0G Sandbox provisioning.
+
+### Tests
+
+- 1366/1366 unit tests pass, 124/124 forge tests pass, typecheck clean, lint clean.
+- Live verified: `$0` Router inference, a live mainnet Payment Layer deposit, and an `anima init` Router smoke. Direct path covered by the unchanged `og-compute` suite. specter (#4) + enigma (#6) untouched.
+
+[0.25.0]: https://github.com/s0nderlabs/anima/releases/tag/v0.25.0
+
 ## [0.24.17] - 2026-05-17
 
 ### Fixed

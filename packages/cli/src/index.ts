@@ -82,6 +82,7 @@ async function main(): Promise<void> {
       const sandboxIdx = argv.indexOf('--sandbox')
       const providerIdx = argv.indexOf('--provider')
       const visionIdx = argv.indexOf('--vision')
+      const routerIdx = argv.indexOf('--router')
       const parseAmount = (flag: string, raw: string | undefined): number | undefined => {
         if (raw === undefined) return undefined
         const n = Number(raw)
@@ -104,6 +105,7 @@ async function main(): Promise<void> {
         providerIdx >= 0 ? argv[providerIdx + 1] : undefined,
       )
       const vision = parseAmount('--vision', visionIdx >= 0 ? argv[visionIdx + 1] : undefined)
+      const router = parseAmount('--router', routerIdx >= 0 ? argv[routerIdx + 1] : undefined)
       if (providerLegacyArg !== undefined && sandboxArg === undefined) {
         console.warn(
           '[deprecated] `anima topup --provider` is renamed to `--sandbox` (Galileo testnet billing); both flags work for now but `--provider` will be removed in a future release.',
@@ -116,7 +118,7 @@ async function main(): Promise<void> {
       }
       const sandbox = sandboxArg ?? providerLegacyArg
       const { runTopup } = await import('./commands/topup')
-      await runTopup({ agent, compute, sandbox, vision })
+      await runTopup({ agent, compute, sandbox, vision, router })
       return
     }
     case 'model': {
@@ -140,7 +142,7 @@ async function main(): Promise<void> {
         return
       }
       console.error(
-        `Unknown profile subcommand: ${profileSub ?? '(none)'} — try 'anima profile init'`,
+        `Unknown profile subcommand: ${profileSub ?? '(none)'}, try 'anima profile init'`,
       )
       process.exit(1)
       return
@@ -337,8 +339,9 @@ function printHelp(): void {
       '  anima transfer <ref>      transfer iNFT to a new operator with re-encrypted keystore',
       '                            flags: --to <addr>, --recipient-key <hex>, --oracle-key <hex>,',
       '                                   --dry-run, --yes, --no-purge',
-      '  anima topup               add funds  (flags: --agent N  --compute N  --sandbox N  --vision N)',
+      '  anima topup               add funds  (flags: --agent N  --compute N  --sandbox N  --vision N  --router N)',
       '                            (--vision N seeds the 0G Compute vision provider sub-account)',
+      '                            (--router N funds the Router Payment Layer credit, Router brain, non-recoverable)',
       '                            (--provider N is a deprecated alias for --sandbox)',
       '  anima ledger [sub]        compute ledger ops  (subs: balance | refund | retrieve | close)',
       '                            flags: --amount N  --all  --yes',

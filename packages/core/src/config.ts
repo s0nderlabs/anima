@@ -69,6 +69,34 @@ export interface AnimaConfig {
     provider: string | null
     model: string | null
     /**
+     * v2 (Router brain): which inference "door" this agent uses.
+     * - `'direct'` (default, or ABSENT): the 0G serving-broker path, the agent
+     *   wallet signs EIP-712 vouchers per request, `provider` is the on-chain
+     *   provider EOA, `model` resolves from that provider's metadata.
+     * - `'router'`: the 0G Router (OpenAI-compatible gateway, `Bearer sk-`).
+     *   `model` is the Router model id (e.g. `minimax-m3`); `provider` is unused.
+     *
+     * Absent === `'direct'`. There is no zod/schema validation and
+     * `findAndLoadConfig` returns the raw module, so the build path MUST
+     * coalesce `config.brain.providerKind ?? 'direct'` itself rather than rely
+     * on `defineConfig` defaults having run.
+     */
+    providerKind?: 'direct' | 'router'
+    /**
+     * Router-only settings (ignored unless `providerKind === 'router'`). This
+     * NEVER holds the `sk-` secret, that is sealed in a sibling encrypted blob
+     * (`router-secrets.encrypted`) co-located with the keystore custody and is
+     * regenerable via headless SIWE. `managementKeyRef` is a non-secret label.
+     */
+    router?: {
+      /** OpenAI-compatible base URL. Default `https://router-api.0g.ai/v1`. */
+      baseUrl?: string
+      /** Payment Layer contract address override (defaults per network). */
+      paymentLayer?: string
+      /** Non-secret label/ref for the sealed management-key blob. */
+      managementKeyRef?: string
+    }
+    /**
      * v0.20.0: max assistant output tokens per turn. Default 4096 (was 1024).
      */
     maxOutputTokens?: number
@@ -109,7 +137,7 @@ export interface AnimaConfig {
    * Phase 7: the agent's `<label>.anima.0g` subname (without the suffix).
    * Recorded by `anima init` so the chat loop can auto-publish the agent's
    * pubkey text record on every launch (idempotent backfill for pre-Phase-7
-   * agents). Optional — agents without a subname skip the publish.
+   * agents). Optional, agents without a subname skip the publish.
    */
   subname?: string | null
   /**
@@ -143,7 +171,7 @@ export interface AnimaConfig {
   }
   /**
    * v0.9.4 (Apr 28 2026): structural sandbox for limb spawns. Defense-in-depth
-   * BENEATH the permission floor — even when `s` (allow session) or yolo grants
+   * BENEATH the permission floor, even when `s` (allow session) or yolo grants
    * a destructive command, the sandbox profile prevents writes outside an
    * allowlist (agentDir + workspaceRoot + /tmp/anima-* + /var/folders).
    *
@@ -152,7 +180,7 @@ export interface AnimaConfig {
    *    (post-MVP, falls back to passthrough with warning until impl lands).
    *    Catches the rm-cascading-into-orphan-daemons class of incident.
    *  - `docker`: long-lived container per session, every spawn through `docker
-   *    exec`. NOT YET IMPLEMENTED — separate Phase 9.5 follow-up bundle.
+   *    exec`. NOT YET IMPLEMENTED, separate Phase 9.5 follow-up bundle.
    */
   /**
    * v0.11 (Apr 29 2026): vision tool routing. Multimodal limbs (vision.analyze,
@@ -257,7 +285,7 @@ export interface AnimaConfig {
     dockerMemoryMb?: number
     /**
      * docker mode only: per-container writable-layer disk cap in MB. Linux +
-     * overlay2 with pquota only — silently dropped on macOS Docker Desktop /
+     * overlay2 with pquota only, silently dropped on macOS Docker Desktop /
      * podman machine. Hermes default is 51200 (50GB).
      */
     dockerDiskMb?: number
@@ -308,6 +336,19 @@ export function defineConfig(input: AnimaConfigInput): AnimaConfig {
     deployTarget: input.deployTarget ?? DEFAULT_CONFIG.deployTarget,
     sandbox: input.sandbox ?? DEFAULT_CONFIG.sandbox,
   }
+}
+
+/**
+ * Canonical coalesce for the brain "door" discriminator. ABSENT === `'direct'`
+ * (the 0G serving-broker path) so legacy configs, and every Direct agent
+ * already in the field, keep their behavior. Every build site (chat.tsx,
+ * build-runtime.ts) MUST route through this rather than reading
+ * `brain.providerKind` directly, there is no schema/zod default to rely on.
+ */
+export function resolveProviderKind(
+  brain: { providerKind?: 'direct' | 'router' } | null | undefined,
+): 'direct' | 'router' {
+  return brain?.providerKind === 'router' ? 'router' : 'direct'
 }
 
 export const NETWORK_RPC: Record<AnimaNetwork, string> = {

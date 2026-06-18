@@ -51,6 +51,9 @@ export const OPERATOR_BLOB_SCOPES = {
   KEYSTORE: 'anima-keystore-v1',
   TELEGRAM: 'anima-telegram-v1',
   PROFILE: 'anima-profile-v1',
+  // v2 Router brain: cached sk-/mk- (regenerable from the agent privkey via
+  // SIWE). Sealed in a sibling blob, never in the keystore bytes or on-chain.
+  ROUTER: 'anima-router-v1',
 } as const
 export type OperatorBlobScope =
   | (typeof OPERATOR_BLOB_SCOPES)[keyof typeof OPERATOR_BLOB_SCOPES]

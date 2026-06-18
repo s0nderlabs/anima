@@ -21,6 +21,7 @@ import {
   type PostToolCallContext,
   type PreToolCallContext,
   type PreToolCallResult,
+  RouterAutoTopupManager,
   SannClient,
   type SkillRef,
   ToolRegistry,
@@ -29,9 +30,12 @@ import {
   applyPerms,
   applyYolo,
   buildFrozenPrefix,
+  buildRouterTransport,
   createFsHistoryPersist,
+  depositRouterCredit,
   derivePubkeyHex,
   detectFetchEscalation,
+  getRouterCreditBalance,
   iNFTAgentId,
   loadPlugins,
   makeMemoryListTool,
@@ -42,8 +46,10 @@ import {
   matchSkillTriggers,
   newEventId,
   readIndexFile,
+  resolveProviderKind,
   runEscalation,
   scanSkills,
+  waitForReceiptResilient,
 } from '@s0nderlabs/anima-core'
 import {
   type CommsRuntimeContext,
@@ -105,7 +111,7 @@ export interface BuildRuntimeOpts {
   /**
    * v0.24.11: callback invoked when a fresh A2A inbound is enqueued by the
    * a2a-inbox listener. Without this, queued messages would sit until the
-   * next operator chat turn drains them — the brain never autonomously
+   * next operator chat turn drains them, the brain never autonomously
    * responds. real-runtime wires this to `#drainInbound`. Symmetric callback
    * for market events: `onAutoTriggerMarket`.
    */
@@ -129,8 +135,12 @@ export interface BuiltRuntime {
   refreshUserContext: () => Promise<void>
   dispose: () => Promise<void>
   agentId: string
-  /** v0.21.0: optional auto-topup manager. Null when economy.autoTopup.enabled === false. */
-  autoTopup: AutoTopupManager | null
+  /**
+   * v0.21.0: optional auto-topup manager. Null when economy.autoTopup.enabled
+   * === false. A RouterAutoTopupManager for a Router agent (Payment Layer
+   * credit), an AutoTopupManager for a Direct agent (serving-broker envelope).
+   */
+  autoTopup: AutoTopupManager | RouterAutoTopupManager | null
   /**
    * v0.23.0: snapshot of the latest restore/flush outcome per slot. Mutated
    * by the boot-time restore, lazy retries, and successful flushes. Read by
@@ -284,7 +294,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
   const agentDir = opts.agentDir
   // v0.23.0: parse the operator-scoped PROFILE key out of the provision envelope.
   // Stays undefined for backward-compat sandbox containers that never received
-  // a key — profile slot then stays in `no-profile-key` skipped state until
+  // a key, profile slot then stays in `no-profile-key` skipped state until
   // `anima profile init` ships a fresh key via /admin/profile-key.
   const profileKey: Buffer | undefined = opts.secrets?.profileScopeKeyHex
     ? Buffer.from(opts.secrets.profileScopeKeyHex.slice(2), 'hex')
@@ -336,7 +346,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
   // v0.22.0: lazy retry for boot-time restore failures. If any slot stayed
   // 'failed' after the 3-attempt in-boot retry (transient 0G Storage indexer
   // degradation), the next chat turn fires another `restoreMemoryFromChain`
-  // call (single-flight). `restoreMemoryFromChain` is idempotent — already-
+  // call (single-flight). `restoreMemoryFromChain` is idempotent, already-
   // restored slots get `status: 'skipped', reason: 'local-wins'` and don't
   // re-download. Brain self-heals on the next turn when storage recovers.
   let pendingRestoreFailed = restoreOutcomes.some(o => o.status === 'failed')
@@ -598,7 +608,18 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     const subBrain = new OGComputeBrain({
       privkeyHex: opts.agentPrivkey,
       rpcUrl: NETWORK_RPC[network],
-      providerAddress: config.brain.provider!,
+      // Unused when a Router transport is injected (provider is null for Router).
+      providerAddress: config.brain.provider ?? '',
+      transport:
+        resolveProviderKind(config.brain) === 'router'
+          ? buildRouterTransport({
+              network,
+              privkeyHex: opts.agentPrivkey,
+              model: config.brain.model,
+              router: config.brain.router,
+              keyName: config.subname ?? undefined,
+            })
+          : undefined,
       tools: subTools,
       prefix: buildFrozenPrefix({
         systemPrompt,
@@ -770,7 +791,18 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
   const brain = new OGComputeBrain({
     privkeyHex: agentPrivkey,
     rpcUrl: NETWORK_RPC[network],
-    providerAddress: config.brain.provider,
+    // Unused when a Router transport is injected (provider is null for Router).
+    providerAddress: config.brain.provider ?? '',
+    transport:
+      resolveProviderKind(config.brain) === 'router'
+        ? buildRouterTransport({
+            network,
+            privkeyHex: agentPrivkey,
+            model: config.brain.model,
+            router: config.brain.router,
+            keyName: config.subname ?? undefined,
+          })
+        : undefined,
     tools: tools.schemas(),
     prefix: initialPrefix,
     maxOutputTokens: config.brain?.maxOutputTokens,
@@ -1078,7 +1110,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
             }
           })
           .catch(() => {
-            /* swallow — sync errors should never block reply */
+            /* swallow, sync errors should never block reply */
           })
         return { response: response.length === 0 ? '(no reply)' : response }
       } finally {
@@ -1105,7 +1137,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     // contact would sit in `inboundQueue` until the operator next ran a
     // chat turn (drainInbound is only triggered at end of runChatTurn).
     // Mirrors how plugin-telegram fires brain.infer inline on every TG
-    // message — A2A is no different. real-runtime wires this to
+    // message, A2A is no different. real-runtime wires this to
     // `#drainInbound`, which is single-flight + queue-drain so concurrent
     // arrivals coalesce safely.
     opts.onAutoTriggerInbox?.()
@@ -1174,9 +1206,23 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
   // it drops below threshold. Notifications flow through `events` (TUI ✂︎-style
   // system row) and the activity log. Disabled when `economy.autoTopup.enabled
   // === false`.
-  let autoTopup: AutoTopupManager | null = null
+  let autoTopup: AutoTopupManager | RouterAutoTopupManager | null = null
   const economyEnabled = config.economy?.autoTopup?.enabled !== false
-  if (economyEnabled && config.brain?.provider) {
+  // Router auto-topup must be EXPLICITLY opted in (=== true), NOT default-ON.
+  // Direct auto-topup defaulting on is safe because the serving-broker ledger
+  // is drainable (retrieveFund/refund); Router Payment Layer deposits are
+  // NON-recoverable (only an admin withdrawUnallocated exists), so silently
+  // auto-funding a one-way vault would violate the operator-locked rule that
+  // any Router deposit be operator-flagged first. A freshly-funded Router agent
+  // funds via the manual `anima topup --router N` path until the operator opts
+  // into auto-topup with `economy.autoTopup.enabled: true`.
+  const routerAutoTopupEnabled = config.economy?.autoTopup?.enabled === true
+  // Direct-only: this manager refills a serving-broker provider envelope. A
+  // Router agent has no such envelope (getLedger() is null) and would loop
+  // emitting topup-skipped forever; its Payment Layer credit is topped up by
+  // the separate Router path (Phase 5). The providerKind guard makes that
+  // explicit even if a Router config carries a stray provider.
+  if (economyEnabled && resolveProviderKind(config.brain) === 'direct' && config.brain?.provider) {
     const onAutoTopupEvent = (ev: AutoTopupEvent): void => {
       events.publish('auto-topup', ev)
       void activity.append({ ts: ev.ts, kind: 'auto-topup', data: ev }).catch(() => {})
@@ -1209,6 +1255,59 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
       },
     )
     autoTopup.start()
+  } else if (routerAutoTopupEnabled && resolveProviderKind(config.brain) === 'router') {
+    // Router agent: refill the prepaid Payment Layer credit (single balance,
+    // one depositFor tx). Deposits are NON-recoverable, so the manager deposits
+    // the configured minimum and respects the daily cap. Only reached when the
+    // operator explicitly set economy.autoTopup.enabled: true (see above).
+    const onAutoTopupEvent = (ev: AutoTopupEvent): void => {
+      events.publish('auto-topup', ev)
+      void activity.append({ ts: ev.ts, kind: 'auto-topup', data: ev }).catch(() => {})
+    }
+    const paymentLayer = config.brain.router?.paymentLayer as Address | undefined
+    autoTopup = new RouterAutoTopupManager(
+      {
+        enabled: true,
+        pollIntervalMs: config.economy?.autoTopup?.pollIntervalMs,
+        // Deliberately do NOT inherit the Direct `compute.*` knobs here. The
+        // Direct ledger is recoverable, so operators tune compute.topUpAmount
+        // high (default 1.0, threshold 1.7); Router Payment Layer deposits are
+        // NON-recoverable, so the Router manager keeps its own conservative
+        // 0.5/0.5/5 deposit-minimum defaults. Only the EOA-level wallet
+        // thresholds (shared concern) carry over.
+        walletNotifyThreshold: config.economy?.autoTopup?.wallet?.notifyThreshold,
+        minRetainedAfterTopup: config.economy?.autoTopup?.wallet?.minRetainedAfterTopup,
+      },
+      {
+        getCreditOg: () => getRouterCreditBalance({ network, account: agentAddress, paymentLayer }),
+        getWalletOg: async () => {
+          try {
+            const wei = await viemClients.publicClient.getBalance({ address: agentAddress })
+            return Number(wei) / 1e18
+          } catch {
+            return null
+          }
+        },
+        deposit: async amountOg => {
+          // Wait for the deposit to MINE before resolving. Router deposits are
+          // non-recoverable, so resolving on broadcast (the bare writeContract)
+          // would let the next poll tick read a stale pre-confirmation balance
+          // and fire a SECOND deposit. Waiting until the tx is mined means the
+          // next getRouterCreditBalance reflects this deposit.
+          const hash = await depositRouterCredit({
+            network,
+            privkeyHex: agentPrivkey,
+            amountOg,
+            account: agentAddress,
+            paymentLayer,
+          })
+          await waitForReceiptResilient(viemClients.publicClient, hash).catch(() => {})
+          return hash
+        },
+        onEvent: onAutoTopupEvent,
+      },
+    )
+    autoTopup.start()
   }
 
   // v0.23.0: live-flip the operator-scoped PROFILE key. Called when the
@@ -1225,7 +1324,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     const buf = Buffer.from(keyHex.slice(2), 'hex')
     profileKeyRef = buf
     sync.setProfileKey(buf)
-    // Fire-and-forget restore. Don't await — caller doesn't need to wait for
+    // Fire-and-forget restore. Don't await, caller doesn't need to wait for
     // the blob fetch + decrypt. Next memory.list / next turn surfaces it.
     void restoreMemoryFromChain({
       network,

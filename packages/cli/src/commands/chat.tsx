@@ -37,6 +37,7 @@ import {
   applyPerms,
   applyYolo,
   buildFrozenPrefix,
+  buildRouterTransport,
   createFsHistoryPersist,
   detectFetchEscalation,
   discoverClaudeExtras,
@@ -57,6 +58,7 @@ import {
   newEventId,
   readIndexFile,
   requiredScopesForAgent,
+  resolveProviderKind,
   runEscalation,
   scanSkills,
 } from '@s0nderlabs/anima-core'
@@ -87,6 +89,7 @@ import { type Address, type Hex, formatEther } from 'viem'
 import { findAndLoadConfig } from '../config/load'
 import { writeConfigTs } from '../config/render'
 import { shortAddr } from '../util/format'
+import { resolveRouterApiKey } from '../util/router-secrets'
 import { loadTelegramSecrets, telegramSecretsExist } from '../util/telegram-secrets'
 import {
   type TelegramDispatchSlot,
@@ -117,7 +120,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   }
   // Phase 14: if a local gateway daemon is running for this agent (socket
   // present at ~/.anima/agents/<id>/gateway.sock), route to the same thin
-  // client over a unix socket. The TUI no longer holds the runtime — the
+  // client over a unix socket. The TUI no longer holds the runtime, the
   // gateway daemon does. Closing the TUI doesn't stop the listeners.
   //
   // v0.21.5: when no daemon is running but an operator session is fresh,
@@ -200,7 +203,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
             ]),
         )
         console.log(
-          `note: cached operator-session is missing scope key(s) [${missing.join(', ')}] — run \`anima gateway start\` to re-derive via Touch ID. Continuing in embedded mode.`,
+          `note: cached operator-session is missing scope key(s) [${missing.join(', ')}], run \`anima gateway start\` to re-derive via Touch ID. Continuing in embedded mode.`,
         )
       } else {
         // No session at all → operator must run `anima gateway start` for the
@@ -264,12 +267,51 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
     }
   }
 
+  // v2 Router brain: resolve the inference sk- while the operator signer is
+  // still unlocked (same window as telegram-secrets), load the disk-sealed
+  // cache, or mint fresh via headless SIWE and seal it. Captured below for both
+  // the main brain and the delegate factory so neither re-handshakes. Undefined
+  // here is non-fatal: RouterTransport lazily mints on first turn.
+  let routerApiKey: string | undefined
+  if (resolveProviderKind(config.brain) === 'router') {
+    const sRouter = spinner()
+    sRouter.start('Resolving 0G Router credentials')
+    routerApiKey = await resolveRouterApiKey({
+      signer: operator,
+      agentAddress,
+      agentId,
+      network: config.network,
+      privkeyHex: agentPrivkey,
+      baseUrl: config.brain.router?.baseUrl,
+      keyName: config.subname ?? undefined,
+    })
+    sRouter.stop(
+      routerApiKey
+        ? 'Router credentials ready'
+        : 'Router credentials deferred (mint on first turn)',
+    )
+  }
+
   await operator.close?.()
 
-  if (!config.brain.provider) {
+  // Direct agents need a provider EOA; if none is set yet, prompt for one.
+  // Router agents select a model (not a provider) and leave provider null by
+  // design, so the Direct picker must not fire for them.
+  if (resolveProviderKind(config.brain) === 'direct' && !config.brain.provider) {
     const updated = await runModelPicker(config, agentPrivkey, configPath)
     if (!updated) process.exit(1)
     config = updated
+  }
+  // Router agents need a model id (the selector). A hand-edited or partial
+  // config that flips providerKind to 'router' without a model would otherwise
+  // throw an opaque `Router brain requires brain.model` deep in brain
+  // construction (after the operator signer is already closed). Fail early with
+  // a clear pointer to `anima model`.
+  if (resolveProviderKind(config.brain) === 'router' && !config.brain.model) {
+    console.error(
+      'This agent is set to the 0G Router brain but has no model. Run `anima model` to pick a Router model (e.g. minimax-m3), then retry.',
+    )
+    process.exit(1)
   }
 
   const tools = new ToolRegistry(config.tools)
@@ -327,7 +369,19 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
     const subBrain = new OGComputeBrain({
       privkeyHex: agentPrivkey,
       rpcUrl: NETWORK_RPC[config.network],
-      providerAddress: config.brain.provider!,
+      // Unused when a Router transport is injected (provider is null for Router).
+      providerAddress: config.brain.provider ?? '',
+      transport:
+        resolveProviderKind(config.brain) === 'router'
+          ? buildRouterTransport({
+              network: config.network,
+              privkeyHex: agentPrivkey,
+              model: config.brain.model,
+              router: config.brain.router,
+              keyName: config.subname ?? undefined,
+              apiKey: routerApiKey,
+            })
+          : undefined,
       tools: subTools,
       prefix: buildFrozenPrefix({
         systemPrompt,
@@ -346,7 +400,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   // Phase 9.5: build sandbox backend BEFORE plugins load. Tools that spawn
   // subprocesses (shell.run, code.execute, shell.process_start) wrap their
   // spawn argv through this backend. ANIMA_SANDBOX_MODE env var wins over
-  // config (matches hermes' TERMINAL_ENV pattern — per-launch override
+  // config (matches hermes' TERMINAL_ENV pattern, per-launch override
   // without editing config).
   const envOverride = process.env.ANIMA_SANDBOX_MODE
   const sandboxMode: 'none' | 'os' | 'docker' =
@@ -376,11 +430,11 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   }
   if (sandbox.mode === 'os') {
     process.stderr.write(
-      `anima: sandbox active [${sandbox.label}] — limb spawns gated to agentDir + cwd + /tmp/anima-* + /var/folders; reads of ~/.ssh ~/.aws ~/Library/Keychains ~/.config/gcloud denied\n`,
+      `anima: sandbox active [${sandbox.label}], limb spawns gated to agentDir + cwd + /tmp/anima-* + /var/folders; reads of ~/.ssh ~/.aws ~/Library/Keychains ~/.config/gcloud denied\n`,
     )
   } else if (sandbox.mode === 'docker') {
     process.stderr.write(
-      `anima: container sandbox active [${sandbox.label}] — every shell-class spawn runs inside the container; host fs invisible to those tools${config.sandbox?.dockerMountWorkspace ? ' except mounted /workspace' : ''}\n`,
+      `anima: container sandbox active [${sandbox.label}], every shell-class spawn runs inside the container; host fs invisible to those tools${config.sandbox?.dockerMountWorkspace ? ' except mounted /workspace' : ''}\n`,
     )
   }
   // Register dispose hook so docker containers don't leak when anima exits.
@@ -527,7 +581,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
 
   // Phase 12: telegram side-band ctx. We build the runtime context now (before
   // brain.init) so the plugin can register its listener via ctx.registerListener,
-  // but the dispatch callback is deferred — the slot's `.current` is null until
+  // but the dispatch callback is deferred, the slot's `.current` is null until
   // brain.init resolves and we wire it below. Same for the system-row sink:
   // populated once state exists.
   const telegramSlot: TelegramDispatchSlot = { current: null }
@@ -554,7 +608,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   // Local listener registry: plugin-comms registers a single 'a2a-inbox'
   // listener via ctx.registerListener; we collect them here so chat can
   // start them once brain init is done. Other plugins may register listeners
-  // too — same path.
+  // too, same path.
   const collectedListeners: Listener[] = []
   const skillsDisabled = { current: [...(config.skills?.disabled ?? [])] }
   const loadResult = await loadPlugins(pluginNames, {
@@ -668,7 +722,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
       () => [] as SkillRef[],
     ),
   ])
-  // Use tools.list() (includes deferred) for guidance lookup — guidance
+  // Use tools.list() (includes deferred) for guidance lookup, guidance
   // fires per-tool-namespace, not per-prompt-schema. tools.schemas() is the
   // separate set the brain SEES in its prompt; deferred tools stay hidden
   // there until tool.search loads them. But the brain still needs to know
@@ -741,13 +795,13 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
       : 'connected. type messages and press enter.',
     // v0.22.0: show .0g subname when registered, fall back to the 16-char
     // agent ID hash. Use the FULL agent EOA (no shortAddr) so operators see
-    // the complete address — useful for chain explorers + auto-topup audits.
+    // the complete address, useful for chain explorers + auto-topup audits.
     // Brain provider address dropped from statusline entirely; it had been
     // visual noise nobody acted on. Brain identity surfaces via singletons
     // in the frozen prefix and /healthz.brainProvider for operators.
     identityLabel: `agent ${config.subname ?? agentId}  ${agentAddress}`,
     approvalsMode: initialMode,
-    // v0.24.4: embedded chat runs in-process on the operator's machine — by
+    // v0.24.4: embedded chat runs in-process on the operator's machine, by
     // definition local. Tag it so the statusbar hides the sandbox-billing
     // segment, matching the standalone-local-gateway path.
     isLocalGateway: true,
@@ -826,12 +880,28 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   })
 
   const bootSpinner = spinner()
-  bootSpinner.start(`Connecting to 0G Compute (${shortAddr(config.brain.provider!)})`)
+  const isRouterBrain = resolveProviderKind(config.brain) === 'router'
+  bootSpinner.start(
+    isRouterBrain
+      ? `Connecting to 0G Router (${config.brain.model})`
+      : `Connecting to 0G Compute (${shortAddr(config.brain.provider!)})`,
+  )
   const persistConversations = config.brain?.persistConversations !== false
   const brain = new OGComputeBrain({
     privkeyHex: agentPrivkey,
     rpcUrl: NETWORK_RPC[config.network],
-    providerAddress: config.brain.provider!,
+    // Unused when a Router transport is injected (provider is null for Router).
+    providerAddress: config.brain.provider ?? '',
+    transport: isRouterBrain
+      ? buildRouterTransport({
+          network: config.network,
+          privkeyHex: agentPrivkey,
+          model: config.brain.model,
+          router: config.brain.router,
+          keyName: config.subname ?? undefined,
+          apiKey: routerApiKey,
+        })
+      : undefined,
     tools: tools.schemas(),
     prefix,
     maxOutputTokens: config.brain?.maxOutputTokens,
@@ -1313,7 +1383,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
       }
       // Per-turn auto-sync: upload changed memory + activity-log to 0G Storage,
       // anchor in iNFT. Fire-and-forget; chat doesn't wait. Errors surface
-      // as a system row every turn — repetition is the signal that a real
+      // as a system row every turn, repetition is the signal that a real
       // upstream issue persists, not noise to suppress.
       sync
         .flushTurn()
@@ -1348,7 +1418,7 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
         state.setStatus('idle')
         return
       }
-      // Mirror real errors to chat.log too — render-layer bugs can swallow the
+      // Mirror real errors to chat.log too, render-layer bugs can swallow the
       // sys row before it hits the screen, and chat.log is the only artifact
       // the operator can read post-mortem.
       const errMsg = e instanceof Error ? e.message : String(e ?? 'unknown error')
@@ -1799,7 +1869,7 @@ function formatA2AChannel(m: DeliveredMessage): string {
 function describeOperatorNotice(n: OperatorNotice): string | null {
   switch (n.kind) {
     case 'pending-request':
-      return `inbound a2a from ${shortAddr(n.from)} (not in contacts) — call agent.contact_add to approve, agent.block to refuse.`
+      return `inbound a2a from ${shortAddr(n.from)} (not in contacts), call agent.contact_add to approve, agent.block to refuse.`
     case 'rate-limit-drop':
       return `dropped repeated a2a from ${shortAddr(n.from)} (rate limit exceeded for non-contact).`
     case 'decrypt-failed':

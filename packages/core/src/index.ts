@@ -100,6 +100,16 @@ export {
   type ChatCompletionMessage,
   type ChatCompletionRequest,
   type ChatCompletionResult,
+  type CompletionTransport,
+  DirectTransport,
+  RouterTransport,
+  buildRouterTransport,
+  RouterAuthError,
+  RouterAuthExpiredError,
+  RouterCreditError,
+  headlessMint,
+  listRouterModels,
+  DEFAULT_ROUTER_BASE_URL,
 } from './brain'
 
 export type {
@@ -492,4 +502,11 @@ export {
   type AutoTopupEventKind,
   type BrokerLedgerLike,
   type PublicClientLike,
+  ROUTER_PAYMENT_LAYER,
+  PAYMENT_LAYER_ABI,
+  getRouterCreditBalance,
+  depositRouterCredit,
+  RouterAutoTopupManager,
+  type RouterAutoTopupOpts,
+  type RouterAutoTopupDeps,
 } from './economy'

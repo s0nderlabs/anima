@@ -185,6 +185,7 @@ Topup commands:
 - `anima topup --agent N` operator sends N 0G to the agent EOA for infra gas.
 - `anima topup --compute N` agent deposits N 0G into the 0G Compute ledger.
 - `anima topup --sandbox N` operator deposits N 0G into the Galileo SandboxBilling contract for runtime fees.
+- `anima topup --router N` agent deposits N 0G of prepaid credit into the 0G Router Payment Layer (only for Router-brain agents; deposits are non-recoverable). Mainnet only.
 
 Recovery:
 
@@ -246,7 +247,7 @@ Structural sandbox is a separate floor under `sandbox.mode`: `none` (default, pa
 
 ## Packages
 
-Seven workspace packages, all published as `@s0nderlabs/anima-*` at the same version (changesets fixed group). Current: v0.24.17.
+Seven workspace packages, all published as `@s0nderlabs/anima-*` at the same version (changesets fixed group). Current: v0.25.0.
 
 | Dir | npm |
 |---|---|
@@ -326,7 +327,7 @@ Testing rules and integration scripts live under `test/local/`. The `/e2e` skill
 
 ## Status
 
-Pre-alpha. Hackathon build, target the 0G APAC Hackathon (May 16 2026). Current release: v0.24.17 (post-deadline polish; v0.24.16 was the submitted version, demo video link still points at the v0.24.16 release asset above).
+Pre-alpha. Hackathon build, target the 0G APAC Hackathon (May 16 2026). Current release: v0.25.0 (opt-in 0G Router brain, default-off; v0.24.16 was the hackathon-submitted version, demo video link still points at the v0.24.16 release asset above).
 
 ## License
 
