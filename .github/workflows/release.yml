@@ -36,6 +36,35 @@ jobs:
             exit 1
           fi
 
+      # Fail-fast auth guard: a granular npm token defaults to ~30-day expiry,
+      # and an expired/invalid token makes `bun publish` fail with a MISLEADING
+      # 404 ("package does not exist in this registry") only AFTER packing 7
+      # tarballs ~90s into the run (root-caused on v0.25.0, Jun 18 2026; it
+      # looked nothing like an auth error). This preflight hits the registry
+      # whoami endpoint up front so a dead token fails here in ~2s with an
+      # unambiguous message. curl + jq are preinstalled on ubuntu-latest, so
+      # this runs before setup-bun/install and wastes zero build time on a
+      # doomed publish.
+      - name: Verify npm auth (fail fast on a dead token)
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::NPM_TOKEN secret is empty or unset; set it on the repo before tagging."
+            exit 1
+          fi
+          # `|| true` so an auth failure (curl -sf exits non-zero under the
+          # job's default `bash -eo pipefail`) does NOT abort this line before
+          # the guidance below prints; the empty-user check controls the flow.
+          NPM_USER=$(curl -sf -H "Authorization: Bearer ${NPM_TOKEN}" \
+            https://registry.npmjs.org/-/whoami | jq -r '.username // empty' || true)
+          if [ -z "$NPM_USER" ]; then
+            echo "::error::npm auth check failed; NPM_TOKEN is invalid or expired (registry whoami returned no user)."
+            echo "::error::Rotate to a CLASSIC Automation token (npmjs.com -> Access Tokens -> Generate New -> Classic -> Automation; these do not expire and bypass 2FA), update the NPM_TOKEN repo secret, then re-run."
+            exit 1
+          fi
+          echo "npm auth OK; authenticated as: ${NPM_USER}"
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
