@@ -5,6 +5,7 @@ import {
   SANDBOX_PROVIDER_URL_GALILEO,
   SandboxProviderClient,
   agentPaths,
+  resolveProviderKind,
 } from '@s0nderlabs/anima-core'
 import { http, createPublicClient } from 'viem'
 import { findAndLoadConfig } from '../config/load'
@@ -33,7 +34,11 @@ export async function runStatus(opts?: { cwd?: string }): Promise<void> {
   }
   if (config.identity.operator) console.log(`operator  ${config.identity.operator}`)
   if (config.identity.agent) console.log(`agent EOA ${config.identity.agent}`)
-  console.log(`brain     ${config.brain.provider ?? '(not picked)'}`)
+  if (resolveProviderKind(config.brain) === 'router') {
+    console.log(`brain     ${config.brain.model ?? '(no model)'} (0G Router · prepaid credit)`)
+  } else {
+    console.log(`brain     ${config.brain.provider ?? '(not picked)'}`)
+  }
 
   // Phase 11 sandbox-mode status: fetch /healthz + provider record + show
   // sandbox-side state instead of per-agent local dirs (those don't exist

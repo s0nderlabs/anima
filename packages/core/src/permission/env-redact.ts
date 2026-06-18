@@ -27,6 +27,10 @@ const ALWAYS_DENY: RegExp[] = [
   /^GCP_/i,
   /^GOOGLE_APPLICATION_CREDENTIALS$/i,
   /^OG_(PRIVKEY|PRIVATE_KEY|MNEMONIC)/i,
+  // 0G Router credentials (Bearer sk-/mk-, wallet JWT). The catch-all below
+  // only covers *_API_KEY; OG_ROUTER_SK / _MK / _TOKEN / _JWT / _MANAGEMENT_KEY
+  // would otherwise slip through to a shelled subprocess.
+  /^OG_ROUTER_/i,
   /_(PRIVKEY|PRIVATE_KEY|SECRET|MNEMONIC|API_KEY|AUTH_TOKEN)$/i,
   /^DATABASE_URL$/i,
   /^TELEGRAM_BOT_TOKEN$/i,

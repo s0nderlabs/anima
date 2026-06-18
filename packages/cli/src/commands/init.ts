@@ -51,7 +51,7 @@ import { withSilencedConsole } from '../util/silence-console'
 import { loadTelegramHandoffSecrets } from '../util/telegram-secrets'
 import { estimateCosts, renderCostSummary } from './init/cost'
 import { fundingGate } from './init/funding-gate'
-import { pickBrainModel } from './init/model-picker'
+import { buildBrainConfig, pickBrainModel } from './init/model-picker'
 import { pickOperatorSigner } from './init/operator-picker'
 import { type SandboxProvisionResult, runSandboxProvision } from './init/sandbox-provision'
 import { initialWizardState, updateWizardState, writeWizardState } from './init/wizard-state'
@@ -165,50 +165,60 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
       return
     }
   }
+  // Router agents have no serving-broker compute ledger — funding is the
+  // prepaid Payment Layer (Phase 5), not addLedger/depositFund. Skip the
+  // compute-ledger deposit so a Router init never funds a ledger it won't use.
+  const isRouterBrain = modelPick?.providerKind === 'router'
 
-  const ledgerChoice = (await select({
-    message: 'How much to deposit in your compute ledger?',
-    options: [
-      {
-        value: 3,
-        label: 'Starter  3 0G',
-        hint: 'contract minimum, just trying it',
-      },
-      {
-        value: 10,
-        label: 'Standard 10 0G',
-        hint: 'comfortable first-month runway',
-      },
-      {
-        value: 30,
-        label: 'Extended 30 0G',
-        hint: 'multi-month float, heavy users',
-      },
-      { value: -1, label: 'Custom' },
-    ],
-    initialValue: 10,
-  })) as number | symbol
-  if (isCancel(ledgerChoice)) {
-    cancel('Aborted.')
-    return
-  }
-  let ledgerSize: number = ledgerChoice as number
-  if (ledgerSize === -1) {
-    const custom = (await text({
-      message: 'Custom deposit amount (0G, minimum 3)',
-      placeholder: '10',
-      validate: v => {
-        const n = Number(v)
-        if (!Number.isFinite(n)) return 'Must be a number.'
-        if (n < 3) return 'Minimum 3 0G (contract enforced).'
-        return undefined
-      },
-    })) as string | symbol
-    if (isCancel(custom)) {
+  // Router agents have no compute ledger, so skip the ledger-size prompt
+  // entirely (asking would imply a deposit that never happens and would
+  // inflate the cost summary). ledgerSize stays 0 → estimateCosts omits it.
+  let ledgerSize = 0
+  if (!isRouterBrain) {
+    const ledgerChoice = (await select({
+      message: 'How much to deposit in your compute ledger?',
+      options: [
+        {
+          value: 3,
+          label: 'Starter  3 0G',
+          hint: 'contract minimum, just trying it',
+        },
+        {
+          value: 10,
+          label: 'Standard 10 0G',
+          hint: 'comfortable first-month runway',
+        },
+        {
+          value: 30,
+          label: 'Extended 30 0G',
+          hint: 'multi-month float, heavy users',
+        },
+        { value: -1, label: 'Custom' },
+      ],
+      initialValue: 10,
+    })) as number | symbol
+    if (isCancel(ledgerChoice)) {
       cancel('Aborted.')
       return
     }
-    ledgerSize = Number(custom)
+    ledgerSize = ledgerChoice as number
+    if (ledgerSize === -1) {
+      const custom = (await text({
+        message: 'Custom deposit amount (0G, minimum 3)',
+        placeholder: '10',
+        validate: v => {
+          const n = Number(v)
+          if (!Number.isFinite(n)) return 'Must be a number.'
+          if (n < 3) return 'Minimum 3 0G (contract enforced).'
+          return undefined
+        },
+      })) as string | symbol
+      if (isCancel(custom)) {
+        cancel('Aborted.')
+        return
+      }
+      ledgerSize = Number(custom)
+    }
   }
 
   // ─── Phase B: wallet gate ────────────────────────────────────────────────
@@ -239,7 +249,7 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
   const publicClient = await operator.publicClient(network)
   const operatorBalance = await publicClient.getBalance({ address: operatorAddress })
 
-  let skipLedger = false
+  let skipLedger = isRouterBrain
   if (operatorBalance < costs.totalOperator) {
     const need = costs.totalOperator - operatorBalance
     note(
@@ -468,7 +478,7 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
           network,
           privkeyHex: agent.privkeyHex as Hex,
           initialBalance: ledgerSize,
-          providerAddress: modelPick?.provider,
+          providerAddress: modelPick?.provider ?? undefined,
         }),
       )
       await updateWizardState(paths.dir, draft => {
@@ -628,7 +638,25 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
   // Runs AFTER Phase E so handoff envelope can ship TG secrets to the
   // container. Sandbox boots with `listeners.telegram: active` first try.
   let sandboxResult: SandboxProvisionResult | null = null
-  if (deployTarget === 'sandbox' && mintedTokenId !== null && contractAddress && modelPick) {
+  // Router + Sandbox is NOT yet supported: the provision envelope only carries
+  // {provider, model}, so a Router agent would boot in-container as a broken
+  // Direct agent (providerKind dropped, provider null). Skip sandbox provisioning
+  // for Router and create the agent LOCAL instead, with a loud note — never a
+  // silent mis-route. (Threading providerKind/router + the sk- handoff through
+  // the sandbox path is a tracked follow-up.)
+  if (isRouterBrain && deployTarget === 'sandbox') {
+    note(
+      'Router brain is not yet supported in 0G Sandbox provisioning. Creating the agent in LOCAL mode instead — run it locally and fund its credit with `anima topup --router N`.',
+      'sandbox + router unsupported',
+    )
+  }
+  if (
+    deployTarget === 'sandbox' &&
+    !isRouterBrain &&
+    mintedTokenId !== null &&
+    contractAddress &&
+    modelPick
+  ) {
     const sBox = spinner()
     sBox.start('Deploying harness into 0G Sandbox (Galileo testnet)')
     const boxCtl = new BootstrapProgressController({
@@ -694,7 +722,8 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
         'sandbox-deploy aborted (recoverable)',
       )
     }
-  } else if (deployTarget === 'sandbox') {
+  } else if (deployTarget === 'sandbox' && !isRouterBrain) {
+    // (Router + sandbox already emitted its own clear note above.)
     note(
       'sandbox target selected but iNFT mint or model pick was missing; skipping handoff.',
       'sandbox deploy skipped',
@@ -718,10 +747,7 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
     },
     network,
     storage: { network },
-    brain: {
-      provider: modelPick?.provider ?? null,
-      model: modelPick?.model ?? null,
-    },
+    brain: buildBrainConfig(modelPick),
     plugins: telegramConfigured
       ? ['onchain', 'comms', 'system', 'telegram']
       : ['onchain', 'comms', 'system'],
@@ -762,14 +788,29 @@ export async function runInit(opts?: { cwd?: string; resume?: boolean }): Promis
     lines.push(`             ${explorerTokenUrl(network, contractAddress, mintedTokenId)}`)
   }
   if (registeredSubname) lines.push(`  subname    ${registeredSubname}.anima.0g (mainnet)`)
-  if (modelPick) lines.push(`  brain      ${modelPick.model ?? '?'} (${modelPick.provider})`)
+  if (modelPick) {
+    lines.push(
+      isRouterBrain
+        ? `  brain      ${modelPick.model ?? '?'} (0G Router · prepaid credit)`
+        : `  brain      ${modelPick.model ?? '?'} (${modelPick.provider})`,
+    )
+  }
   if (!skipLedger) lines.push(`  ledger     ${ledgerSize} 0G`)
+  if (isRouterBrain) {
+    // A Router agent has no compute ledger; it spends prepaid Payment Layer
+    // credit, which init does NOT deposit (operator-flagged, non-recoverable).
+    // Tell the operator credit is currently 0 + how to fund it, so the first
+    // chat turn doesn't fail on empty credit with no breadcrumb.
+    lines.push('  credit     0 0G — fund before chatting (NON-recoverable)')
+  }
   if (telegramConfigured) {
     lines.push(`  bot        @${telegramConfigured.botUsername} (mode: ${telegramConfigured.mode})`)
   }
-  const nextSteps = telegramConfigured
-    ? 'Next: `anima` to chat · DM the bot on Telegram · `anima status` for health'
-    : 'Next: `anima` to chat · `anima telegram setup` for the bot · `anima topup` to add funds'
+  const nextSteps = isRouterBrain
+    ? 'Next: `anima topup --router 1` to fund Router credit (required before chatting) · then `anima` to chat'
+    : telegramConfigured
+      ? 'Next: `anima` to chat · DM the bot on Telegram · `anima status` for health'
+      : 'Next: `anima` to chat · `anima telegram setup` for the bot · `anima topup` to add funds'
   lines.push('', nextSteps)
   outro(lines.join('\n'))
 }

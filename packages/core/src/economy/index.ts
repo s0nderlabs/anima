@@ -14,3 +14,14 @@ export {
   type BrokerLedgerLike,
   type PublicClientLike,
 } from './auto-topup'
+export {
+  ROUTER_PAYMENT_LAYER,
+  PAYMENT_LAYER_ABI,
+  getRouterCreditBalance,
+  depositRouterCredit,
+} from './router-payment'
+export {
+  RouterAutoTopupManager,
+  type RouterAutoTopupOpts,
+  type RouterAutoTopupDeps,
+} from './router-topup'

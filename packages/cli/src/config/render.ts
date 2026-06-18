@@ -30,6 +30,16 @@ export function renderConfigTs(cfg: AnimaConfig, opts: RenderConfigOpts = {}): s
     cfg.deployTarget && cfg.deployTarget !== 'local'
       ? `  deployTarget: ${JSON.stringify(cfg.deployTarget)},\n`
       : ''
+  // Router brain (opt-in) carries a providerKind + a router block. Direct
+  // (the default) emits NEITHER, so existing Direct configs stay byte-identical.
+  // The router block is config-only (baseUrl/paymentLayer/managementKeyRef) —
+  // the sk-/mk- secrets are sealed in a sibling blob, never written here.
+  const brainExtras =
+    cfg.brain.providerKind === 'router'
+      ? `    providerKind: 'router',\n${
+          cfg.brain.router ? `    router: ${JSON.stringify(cfg.brain.router)},\n` : ''
+        }`
+      : ''
   return `${header ? `${header}\n\n` : ''}export default {
   identity: ${JSON.stringify(cfg.identity)},
   network: ${JSON.stringify(cfg.network)},
@@ -37,7 +47,7 @@ export function renderConfigTs(cfg: AnimaConfig, opts: RenderConfigOpts = {}): s
   brain: {
     provider: ${JSON.stringify(cfg.brain.provider)},
     model: ${JSON.stringify(cfg.brain.model)},
-  },
+${brainExtras}  },
   plugins: ${JSON.stringify(cfg.plugins)},
   tools: ${JSON.stringify(cfg.tools)},
   imports: { claudeCode: ${cfg.imports.claudeCode} },

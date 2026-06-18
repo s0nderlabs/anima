@@ -37,6 +37,7 @@ import {
   applyPerms,
   applyYolo,
   buildFrozenPrefix,
+  buildRouterTransport,
   createFsHistoryPersist,
   detectFetchEscalation,
   discoverClaudeExtras,
@@ -57,6 +58,7 @@ import {
   newEventId,
   readIndexFile,
   requiredScopesForAgent,
+  resolveProviderKind,
   runEscalation,
   scanSkills,
 } from '@s0nderlabs/anima-core'
@@ -87,6 +89,7 @@ import { type Address, type Hex, formatEther } from 'viem'
 import { findAndLoadConfig } from '../config/load'
 import { writeConfigTs } from '../config/render'
 import { shortAddr } from '../util/format'
+import { resolveRouterApiKey } from '../util/router-secrets'
 import { loadTelegramSecrets, telegramSecretsExist } from '../util/telegram-secrets'
 import {
   type TelegramDispatchSlot,
@@ -264,12 +267,51 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
     }
   }
 
+  // v2 Router brain: resolve the inference sk- while the operator signer is
+  // still unlocked (same window as telegram-secrets) — load the disk-sealed
+  // cache, or mint fresh via headless SIWE and seal it. Captured below for both
+  // the main brain and the delegate factory so neither re-handshakes. Undefined
+  // here is non-fatal: RouterTransport lazily mints on first turn.
+  let routerApiKey: string | undefined
+  if (resolveProviderKind(config.brain) === 'router') {
+    const sRouter = spinner()
+    sRouter.start('Resolving 0G Router credentials')
+    routerApiKey = await resolveRouterApiKey({
+      signer: operator,
+      agentAddress,
+      agentId,
+      network: config.network,
+      privkeyHex: agentPrivkey,
+      baseUrl: config.brain.router?.baseUrl,
+      keyName: config.subname ?? undefined,
+    })
+    sRouter.stop(
+      routerApiKey
+        ? 'Router credentials ready'
+        : 'Router credentials deferred (mint on first turn)',
+    )
+  }
+
   await operator.close?.()
 
-  if (!config.brain.provider) {
+  // Direct agents need a provider EOA; if none is set yet, prompt for one.
+  // Router agents select a model (not a provider) and leave provider null by
+  // design, so the Direct picker must not fire for them.
+  if (resolveProviderKind(config.brain) === 'direct' && !config.brain.provider) {
     const updated = await runModelPicker(config, agentPrivkey, configPath)
     if (!updated) process.exit(1)
     config = updated
+  }
+  // Router agents need a model id (the selector). A hand-edited or partial
+  // config that flips providerKind to 'router' without a model would otherwise
+  // throw an opaque `Router brain requires brain.model` deep in brain
+  // construction (after the operator signer is already closed). Fail early with
+  // a clear pointer to `anima model`.
+  if (resolveProviderKind(config.brain) === 'router' && !config.brain.model) {
+    console.error(
+      'This agent is set to the 0G Router brain but has no model. Run `anima model` to pick a Router model (e.g. minimax-m3), then retry.',
+    )
+    process.exit(1)
   }
 
   const tools = new ToolRegistry(config.tools)
@@ -327,7 +369,19 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
     const subBrain = new OGComputeBrain({
       privkeyHex: agentPrivkey,
       rpcUrl: NETWORK_RPC[config.network],
-      providerAddress: config.brain.provider!,
+      // Unused when a Router transport is injected (provider is null for Router).
+      providerAddress: config.brain.provider ?? '',
+      transport:
+        resolveProviderKind(config.brain) === 'router'
+          ? buildRouterTransport({
+              network: config.network,
+              privkeyHex: agentPrivkey,
+              model: config.brain.model,
+              router: config.brain.router,
+              keyName: config.subname ?? undefined,
+              apiKey: routerApiKey,
+            })
+          : undefined,
       tools: subTools,
       prefix: buildFrozenPrefix({
         systemPrompt,
@@ -826,12 +880,28 @@ export async function runChat(opts?: { cwd?: string; yolo?: boolean }): Promise<
   })
 
   const bootSpinner = spinner()
-  bootSpinner.start(`Connecting to 0G Compute (${shortAddr(config.brain.provider!)})`)
+  const isRouterBrain = resolveProviderKind(config.brain) === 'router'
+  bootSpinner.start(
+    isRouterBrain
+      ? `Connecting to 0G Router (${config.brain.model})`
+      : `Connecting to 0G Compute (${shortAddr(config.brain.provider!)})`,
+  )
   const persistConversations = config.brain?.persistConversations !== false
   const brain = new OGComputeBrain({
     privkeyHex: agentPrivkey,
     rpcUrl: NETWORK_RPC[config.network],
-    providerAddress: config.brain.provider!,
+    // Unused when a Router transport is injected (provider is null for Router).
+    providerAddress: config.brain.provider ?? '',
+    transport: isRouterBrain
+      ? buildRouterTransport({
+          network: config.network,
+          privkeyHex: agentPrivkey,
+          model: config.brain.model,
+          router: config.brain.router,
+          keyName: config.subname ?? undefined,
+          apiKey: routerApiKey,
+        })
+      : undefined,
     tools: tools.schemas(),
     prefix,
     maxOutputTokens: config.brain?.maxOutputTokens,

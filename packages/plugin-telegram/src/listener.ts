@@ -514,11 +514,15 @@ export class TelegramListener {
       const stack = err instanceof Error && err.stack ? `\n${err.stack}` : ''
       console.error(`[telegram] dispatch failed: ${msg.slice(0, 500)}${stack}`)
       void reactError(this.bot, chatId, messageId)
-      // Translate LedgerInsufficientError into an actionable topup hint
-      // instead of the generic "something went wrong" reply. Detect by
-      // name (avoids requiring the plugin to import core's typed class).
-      const isLedger = err instanceof Error && err.name === 'LedgerInsufficientError'
-      const replyText = isLedger
+      // Translate a credit/ledger-exhaustion error into an actionable topup
+      // hint instead of the generic "something went wrong" reply. Detect by
+      // name (avoids importing core's typed classes): Direct throws
+      // LedgerInsufficientError ("anima topup --compute"), Router throws
+      // RouterCreditError ("anima topup --router") — both carry the actionable
+      // message, so surface it verbatim.
+      const errName = err instanceof Error ? err.name : ''
+      const isTopupHint = errName === 'LedgerInsufficientError' || errName === 'RouterCreditError'
+      const replyText = isTopupHint
         ? `⚠️ I need a top-up to keep working.\n\n${msg}`
         : 'sorry, something went wrong on my side. try again in a moment.'
       try {

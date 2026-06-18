@@ -5,12 +5,15 @@ import {
   SandboxSettlementClient,
   VISION_PROVIDER_DEFAULTS,
   agentPaths,
+  depositRouterCredit,
   depositToLedger,
   explorerTxUrl,
   fetchAndDecryptKeystore,
   getGasPriceWithFloor,
   getLedgerBalance,
+  getRouterCreditBalance,
   iNFTAgentId,
+  resolveProviderKind,
   transferFundToProvider,
   waitForReceiptResilient,
 } from '@s0nderlabs/anima-core'
@@ -43,6 +46,12 @@ export interface TopupOpts {
    * provider). Mainnet-only — no vision provider exists on testnet.
    */
   vision?: number
+  /**
+   * Deposit N 0G into the 0G Router Payment Layer credit (Router brain only).
+   * Agent-signed `depositFor`. NON-RECOVERABLE: there is no user withdraw, so
+   * the credit can only be spent on inference. Deposit conservatively.
+   */
+  router?: number
 }
 
 export async function runTopup(opts: TopupOpts): Promise<void> {
@@ -69,7 +78,7 @@ export async function runTopup(opts: TopupOpts): Promise<void> {
 
   // 'sandbox' is the canonical mode discriminant (was 'provider' in v0.17.1+).
   // `opts.provider` is accepted as a backwards-compat alias.
-  let mode: 'agent' | 'compute' | 'sandbox' | 'vision' | null = null
+  let mode: 'agent' | 'compute' | 'sandbox' | 'vision' | 'router' | null = null
   let amount = 0
   if (opts.agent !== undefined) {
     mode = 'agent'
@@ -86,6 +95,9 @@ export async function runTopup(opts: TopupOpts): Promise<void> {
   } else if (opts.vision !== undefined) {
     mode = 'vision'
     amount = opts.vision
+  } else if (opts.router !== undefined) {
+    mode = 'router'
+    amount = opts.router
   }
 
   if (!mode) {
@@ -108,12 +120,17 @@ export async function runTopup(opts: TopupOpts): Promise<void> {
           hint: 'transfer from main ledger into vision provider envelope (mainnet)',
         },
         {
+          value: 'router' as const,
+          label: 'Router credit (Router brain — Payment Layer)',
+          hint: 'agent deposits 0G into the Router Payment Layer (NON-recoverable)',
+        },
+        {
           value: 'sandbox' as const,
           label: 'Sandbox billing deposit (Galileo testnet runtime fees)',
           hint: 'operator deposits 0G into SandboxBilling for harness burn',
         },
       ],
-    })) as 'agent' | 'compute' | 'sandbox' | 'vision' | symbol
+    })) as 'agent' | 'compute' | 'sandbox' | 'vision' | 'router' | symbol
     if (isCancel(choice)) {
       cancel('Aborted.')
       return
@@ -220,6 +237,24 @@ export async function runTopup(opts: TopupOpts): Promise<void> {
     cancel('Vision provider is mainnet-only; no testnet provider exists yet.')
     return
   }
+  // Router deposits are NON-recoverable. Guard the two ways they would be lost:
+  // (1) depositing for a Direct agent that can never spend Payment Layer credit,
+  // (2) depositing on testnet, whose Payment Layer is unverified and whose
+  //     credit the mainnet-only Router service cannot spend.
+  if (mode === 'router') {
+    if (resolveProviderKind(config.brain) !== 'router') {
+      cancel(
+        'This agent is not a Router brain — a `--router` deposit goes to the Payment Layer (NON-recoverable) and a Direct agent can never spend it. Switch with `anima model` first.',
+      )
+      return
+    }
+    if (network !== '0g-mainnet') {
+      cancel(
+        'Router brain is mainnet-only; the testnet Payment Layer is unverified and its credit cannot be spent. Aborting before any deposit.',
+      )
+      return
+    }
+  }
   const operator = await loadOrPickOperatorSigner({ network, hint: config.operator })
   if (!operator) return
 
@@ -245,6 +280,43 @@ export async function runTopup(opts: TopupOpts): Promise<void> {
   } catch (e) {
     sUnlock.stop(`unlock failed: ${(e as Error).message.slice(0, 160)}`)
     await operator.close?.()
+    return
+  }
+
+  if (mode === 'router') {
+    const paymentLayer = config.brain.router?.paymentLayer as Address | undefined
+    const sRBal = spinner()
+    sRBal.start('Reading current Router credit (Payment Layer)')
+    try {
+      const bal = await withSilencedConsole(() =>
+        getRouterCreditBalance({ network, account: agentAddress, paymentLayer }),
+      )
+      sRBal.stop(bal == null ? 'credit read failed' : `current Router credit ${bal.toFixed(4)} 0G`)
+    } catch (e) {
+      sRBal.stop(`credit read failed: ${(e as Error).message.slice(0, 120)}`)
+    }
+    const sDep = spinner()
+    sDep.start(`Depositing ${amount} 0G into the Router Payment Layer (NON-recoverable)`)
+    try {
+      const tx = await withSilencedConsole(() =>
+        depositRouterCredit({
+          network,
+          privkeyHex: agentPrivkey,
+          amountOg: amount,
+          account: agentAddress,
+          paymentLayer,
+        }),
+      )
+      await waitForReceiptResilient(await operator.publicClient(network), tx)
+      sDep.stop(`deposit confirmed → ${explorerTxUrl(network, tx)}`)
+      outro(
+        `Router credit topped up by ${amount} 0G. NOTE: deposits are non-recoverable — the credit can only be spent on inference.`,
+      )
+    } catch (e) {
+      sDep.stop(`deposit failed: ${(e as Error).message.slice(0, 120)}`)
+    } finally {
+      await operator.close?.()
+    }
     return
   }
 

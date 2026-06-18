@@ -1,12 +1,17 @@
 /**
- * 0G Compute-backed brain. Upstream `@0glabs/0g-serving-broker` requires an
- * ethers Wallet/Signer — this file is the ONLY place in anima where ethers
- * is imported. Callers pass a raw privkey hex + RPC URL; the module builds
- * the ethers Wallet internally so the rest of the codebase can remain
- * viem-first.
+ * 0G Compute-backed brain. Provider-agnostic: it owns the tool loop, the
+ * `<think>`/dash sanitizers, compaction, channel history + persistence, and
+ * the OpenAI-compatible `fetch` + request-body + response parse. Everything
+ * provider-specific (endpoint+model resolution, per-request auth headers,
+ * HTTP-error mapping, the prepaid ledger) lives behind a {@link CompletionTransport}.
+ *
+ * The default transport is {@link DirectTransport} (0G serving-broker, EIP-712
+ * per-request vouchers) — built automatically from `privkeyHex`/`rpcUrl`/
+ * `providerAddress` when no `transport` is injected, so every existing caller
+ * is unchanged. The 0G Router (`Bearer sk-`) is the opt-in second transport.
+ * ethers/broker imports now live in DirectTransport, not here.
  */
-import { createZGComputeNetworkBroker } from '@0glabs/0g-serving-broker'
-import { JsonRpcProvider, Wallet } from 'ethers'
+import type { BrokerLedgerLike } from '../economy/auto-topup'
 import type { ToolSchema } from '../tools/types'
 import {
   type CompactionOpts,
@@ -16,18 +21,28 @@ import {
   estimateTokens,
   shouldCompact,
 } from './compaction'
+import type { CompletionTransport, ListedService } from './completion-transport'
+import { DirectTransport } from './direct-transport'
 import { type FrozenPrefix, renderFrozenPrefix, renderUserContext } from './frozen-prefix'
 import type { HistoryPersist } from './history-persist'
 import { sanitizeDashes } from './sanitize'
 import type { Brain, BrainInferInput, BrainMessage, BrainTurn } from './types'
 
-type Broker = Awaited<ReturnType<typeof createZGComputeNetworkBroker>>
+// Re-exported for back-compat: callers (brain/index.ts, ledger-error.test.ts,
+// plugin-telegram) import these from './og-compute'. The implementation moved
+// to direct-transport.ts with the rest of the Direct/serving-broker surface.
+export { LedgerInsufficientError, parseLedgerInsufficientError } from './direct-transport'
+export type { CompletionTransport, ListedService } from './completion-transport'
+export { DirectTransport } from './direct-transport'
 
 /** Channel key used when none is specified — preserves legacy single-history behavior. */
 export const DEFAULT_CHANNEL_KEY = 'default'
 
 /** Default cap on the assistant output tokens per turn. Bumped from 1024 in v0.20.0. */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4096
+
+/** Stored in the private `broker` init sentinel once {@link OGComputeBrain.init} completes. */
+const BRAIN_INITIALIZED = Symbol('og-brain-initialized')
 
 export interface OGComputeBrainOpts {
   privkeyHex: `0x${string}`
@@ -55,27 +70,26 @@ export interface OGComputeBrainOpts {
    */
   persist?: HistoryPersist
   onToolCall?: (call: { id: string; name: string; args: unknown }) => Promise<BrainMessage>
-}
-
-export interface ListedService {
-  provider: string
-  url?: string
-  endpoint?: string
-  model: string
-  serviceType?: string
-  inputPrice?: bigint
-  outputPrice?: bigint
-  verifiability?: string
-  [k: string]: unknown
+  /**
+   * Provider transport. When omitted (the default for every existing caller),
+   * a {@link DirectTransport} is built from `privkeyHex`/`rpcUrl`/
+   * `providerAddress` — i.e. the 0G serving-broker path, unchanged. Inject a
+   * `RouterTransport` to run the agent against the 0G Router instead.
+   */
+  transport?: CompletionTransport
 }
 
 export class OGComputeBrain implements Brain {
-  private broker: Broker | null = null
-  private endpoint: string | null = null
-  private model: string | null = null
+  /**
+   * Init sentinel: non-null once {@link init} has wired the transport. The
+   * real broker (Direct) lives inside the transport now; this stays named
+   * `broker` so the cheap `if (!this.broker)` init-skip guard — and tests that
+   * poke `(brain as any).broker = {}` to bypass init — remain valid.
+   */
+  private broker: unknown = null
+  private readonly transport: CompletionTransport
   private readonly histories = new Map<string, BrainMessage[]>()
   private readonly lastUsage = new Map<string, BrainTurn['usage']>()
-  private readonly wallet: Wallet
   private readonly renderedPrefix: string
   private userContextText: string | null
   private persistHydrated = false
@@ -84,8 +98,13 @@ export class OGComputeBrain implements Brain {
     if (opts.history && opts.history.length > 0) {
       this.histories.set(DEFAULT_CHANNEL_KEY, [...opts.history])
     }
-    const provider = new JsonRpcProvider(opts.rpcUrl)
-    this.wallet = new Wallet(opts.privkeyHex, provider)
+    this.transport =
+      opts.transport ??
+      new DirectTransport({
+        privkeyHex: opts.privkeyHex,
+        rpcUrl: opts.rpcUrl,
+        providerAddress: opts.providerAddress,
+      })
     this.renderedPrefix = renderFrozenPrefix(opts.prefix)
     this.userContextText = renderUserContext(opts.prefix)
   }
@@ -95,8 +114,8 @@ export class OGComputeBrain implements Brain {
    * can read the provider envelope balance and call deposit/transfer using
    * the same wallet binding as the brain. Returns null until init() runs.
    */
-  getLedger(): Broker['ledger'] | null {
-    return this.broker?.ledger ?? null
+  getLedger(): BrokerLedgerLike | null {
+    return this.transport.getLedger()
   }
 
   /**
@@ -111,17 +130,9 @@ export class OGComputeBrain implements Brain {
 
   async init(): Promise<void> {
     if (this.broker) return
-    // biome-ignore lint/suspicious/noExplicitAny: broker signer shape mismatch is upstream
-    this.broker = await createZGComputeNetworkBroker(this.wallet as any)
-    const meta = await this.broker.inference.getServiceMetadata(this.opts.providerAddress)
-    this.endpoint = meta.endpoint
-    this.model = meta.model
-    try {
-      await this.broker.inference.acknowledgeProviderSigner(this.opts.providerAddress)
-    } catch {
-      // Already acknowledged — broker throws on repeat. Safe to ignore.
-    }
+    await this.transport.init()
     await this.hydrateFromPersist()
+    this.broker = BRAIN_INITIALIZED
   }
 
   private async hydrateFromPersist(): Promise<void> {
@@ -183,43 +194,27 @@ export class OGComputeBrain implements Brain {
     return h
   }
 
-  /** Fetch live catalog without requiring a specific provider to be pre-set. */
-  static async listServicesFor(args: {
+  /**
+   * Fetch live catalog without requiring a specific provider to be pre-set.
+   * Direct-only (serving-broker `listService()`); delegated to the transport
+   * layer. The Router catalog (`GET /v1/models`) is read in the init picker.
+   */
+  static listServicesFor(args: {
     privkeyHex: `0x${string}`
     rpcUrl: string
   }): Promise<ListedService[]> {
-    const provider = new JsonRpcProvider(args.rpcUrl)
-    const wallet = new Wallet(args.privkeyHex, provider)
-    // biome-ignore lint/suspicious/noExplicitAny: broker signer shape mismatch is upstream
-    const broker = await createZGComputeNetworkBroker(wallet as any)
-    return (await broker.inference.listService()) as unknown as ListedService[]
+    return DirectTransport.listServicesFor(args)
   }
 
   async listServices(): Promise<ListedService[]> {
     if (!this.broker) await this.init()
-    const services = (await this.broker!.inference.listService()) as unknown as ListedService[]
-    return services
+    return this.transport.listServices()
   }
 
   /** Live ledger balance in 0G (the prepaid compute credit). null on failure. */
   async getLedgerBalance(): Promise<number | null> {
     if (!this.broker) await this.init()
-    try {
-      const ledger = await this.broker!.ledger.getLedger()
-      // broker returns BigNumber-like; convert via formatEther fallback
-      const totalRaw = (ledger as { totalBalance?: bigint | string }).totalBalance
-      const lockedRaw = (ledger as { locked?: bigint | string }).locked
-      if (totalRaw == null) return null
-      const toBigInt = (v: bigint | string): bigint =>
-        typeof v === 'bigint' ? v : BigInt(v.toString())
-      const total = toBigInt(totalRaw)
-      const locked = lockedRaw != null ? toBigInt(lockedRaw) : 0n
-      const available = total - locked
-      // available is in wei (18 decimals)
-      return Number(available) / 1e18
-    } catch {
-      return null
-    }
+    return this.transport.getLedgerBalance()
   }
 
   async infer(input: BrainInferInput): Promise<BrainTurn> {
@@ -441,7 +436,7 @@ export class OGComputeBrain implements Brain {
    * recursively calls its own provider for housekeeping.
    */
   private async summarizeOlder(older: readonly BrainMessage[]): Promise<string> {
-    if (!this.broker || !this.endpoint || !this.model) {
+    if (!this.broker) {
       throw new Error('Brain not initialized; call init() first.')
     }
     // Flatten tool-call metadata into a readable transcript. The sub-call
@@ -461,40 +456,64 @@ export class OGComputeBrain implements Brain {
         return `${tag}: ${m.content || ''}`
       })
       .join('\n\n')
-    const headers = await this.broker.inference.getRequestHeaders(this.opts.providerAddress, flat)
+    const headers = await this.transport.authHeaders(flat)
     const body = {
-      model: this.model,
+      model: this.transport.modelId,
       messages: [
         { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
         { role: 'user', content: flat },
       ],
       max_tokens: 1024,
     }
-    const resp = await fetch(`${this.endpoint}/chat/completions`, {
+    let resp = await fetch(`${this.transport.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     })
+    // Mirror callCompletion: re-establish credentials once on 401/403 (Router
+    // re-mints its sk-) so a mid-session key expiry doesn't silently break the
+    // compaction sub-call. Direct has no reprovision hook → never fires.
+    if ((resp.status === 401 || resp.status === 403) && this.transport.reprovision) {
+      const reprovisioned = await this.transport.reprovision()
+      if (reprovisioned) {
+        const freshHeaders = await this.transport.authHeaders(flat)
+        resp = await fetch(`${this.transport.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...freshHeaders },
+          body: JSON.stringify(body),
+        })
+      }
+    }
     if (!resp.ok) {
+      const errBody = await resp.text()
+      // Surface the typed provider error (e.g. RouterCreditError on 402) so the
+      // best-effort caller can classify it the same way callCompletion does.
+      const mapped = this.transport.mapHttpError(resp.status, errBody)
+      if (mapped) throw mapped
       throw new Error(`Compaction summarize HTTP ${resp.status}`)
     }
     const json = (await resp.json()) as {
       choices: Array<{ message: { content?: string | null } }>
     }
-    return (json.choices[0]?.message.content ?? '').trim()
+    const summary = (json.choices[0]?.message.content ?? '').trim()
+    // Strip MiniMax-M3 inline <think> so reasoning doesn't leak into the
+    // persisted <previous-context-summary>. Gated on the transport opt-in →
+    // Direct summaries are returned verbatim (byte-identical).
+    return this.transport.stripInlineThink && summary.includes('<think>')
+      ? stripThinkBlocks(summary)
+      : summary
   }
 
   private async callCompletion(messages: BrainMessage[], signal?: AbortSignal): Promise<BrainTurn> {
-    if (!this.broker || !this.endpoint || !this.model) {
+    if (!this.broker) {
       throw new Error('Brain not initialized; call init() first.')
     }
     const last = messages.at(-1)!
-    const headers = await this.broker.inference.getRequestHeaders(
-      this.opts.providerAddress,
+    const headers = await this.transport.authHeaders(
       typeof last.content === 'string' ? last.content : JSON.stringify(last.content),
     )
     const body: Record<string, unknown> = {
-      model: this.model,
+      model: this.transport.modelId,
       messages: messages.map(m => {
         if (m.role === 'tool') {
           return { role: 'tool', tool_call_id: m.toolCallId, content: m.content }
@@ -523,22 +542,41 @@ export class OGComputeBrain implements Brain {
       body.tools = this.opts.tools
       body.tool_choice = 'auto'
     }
-    const resp = await fetch(`${this.endpoint}/chat/completions`, {
+    let resp = await fetch(`${this.transport.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal,
     })
+    // Auth failure (401/403): give the transport one chance to re-establish
+    // credentials (Router re-mints its sk- via SIWE when a cached/expired key
+    // is rejected) and retry once with fresh headers. Direct has no reprovision
+    // hook (its per-request voucher never expires), so this never fires for
+    // Direct and the path stays byte-identical.
+    if ((resp.status === 401 || resp.status === 403) && this.transport.reprovision) {
+      const reprovisioned = await this.transport.reprovision()
+      if (reprovisioned) {
+        const freshHeaders = await this.transport.authHeaders(
+          typeof last.content === 'string' ? last.content : JSON.stringify(last.content),
+        )
+        resp = await fetch(`${this.transport.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...freshHeaders },
+          body: JSON.stringify(body),
+          signal,
+        })
+      }
+    }
     if (!resp.ok) {
-      const body = await resp.text()
-      // Translate the 0G provider's "insufficient balance" HTTP 400 into a
-      // typed error so dispatchers (TUI + TG) can render an actionable
-      // message ("anima topup --compute N") instead of the raw HTTP body.
-      // Pattern matches the message format from
-      // `feedback-compute-ledger-total-vs-provider.md`.
-      const ledgerErr = parseLedgerInsufficientError(body, this.opts.providerAddress)
-      if (ledgerErr) throw ledgerErr
-      throw new Error(`Brain HTTP ${resp.status}: ${body}`)
+      const errBody = await resp.text()
+      // Provider-specific error mapping. Direct maps its "insufficient
+      // balance" HTTP 400 to a typed LedgerInsufficientError so dispatchers
+      // (TUI + TG) render an actionable "anima topup --compute N" hint instead
+      // of the raw HTTP body (see `feedback-compute-ledger-total-vs-provider.md`);
+      // Router maps 402/401. null → fall through to a generic error.
+      const mapped = this.transport.mapHttpError(resp.status, errBody)
+      if (mapped) throw mapped
+      throw new Error(`Brain HTTP ${resp.status}: ${errBody}`)
     }
     const json = (await resp.json()) as {
       choices: Array<{
@@ -561,15 +599,26 @@ export class OGComputeBrain implements Brain {
     }
     const choice = json.choices[0]!
     const msg = choice.message
-    // Qwen3.6 sometimes routes the visible response into reasoning_content
-    // instead of content when thinking mode doesn't transition out cleanly.
-    // Fall back to stripped reasoning so the operator sees the answer.
+    // Qwen3.6 (Direct) sometimes routes the visible response into
+    // reasoning_content instead of content when thinking mode doesn't
+    // transition out cleanly. Fall back to stripped reasoning so the operator
+    // sees the answer. MiniMax-M3 (Router) instead emits its chain-of-thought
+    // INLINE in content as a <think>...</think> block — strip that, but ONLY
+    // for transports that opt in (`transport.stripInlineThink`). The Direct
+    // path leaves stripInlineThink falsy, so its `content` is returned verbatim
+    // exactly as before this seam — byte-identical even for the rare Direct
+    // response that happens to contain the literal substring `<think>`.
     const rawContent = msg.content
     const reasoning = msg.reasoning_content
     const fallbackFromReasoning =
       !rawContent && reasoning && reasoning.length > 0 ? stripThinkBlocks(reasoning) : null
+    const cleanedContent = rawContent
+      ? this.transport.stripInlineThink && rawContent.includes('<think>')
+        ? stripThinkBlocks(rawContent)
+        : rawContent
+      : fallbackFromReasoning
     return {
-      content: rawContent ? rawContent : fallbackFromReasoning,
+      content: cleanedContent,
       toolCalls: (msg.tool_calls ?? []).map(tc => ({
         id: tc.id,
         name: tc.function.name,
@@ -685,67 +734,6 @@ function truncatePreview(s: string): string {
   const max = 60
   if (s.length <= max) return s
   return `${s.slice(0, max - 1)}…`
-}
-
-/**
- * Thrown when the 0G provider rejects the request with HTTP 400 because the
- * agent's compute ledger sub-account for that provider is below the minimum
- * locked balance. Caught by TUI + TG dispatchers to render a topup hint
- * instead of the raw HTTP body.
- *
- * The provider error message pattern (May 2026):
- *   "Provider proxy: handle proxied service, validate request:
- *    insufficient balance: your locked balance is X 0G, but the required
- *    minimum is Y 0G (breakdown: minimum reserve A 0G + unsettled fees
- *    B 0G + current request fee C 0G). Please add more"
- */
-export class LedgerInsufficientError extends Error {
-  /** Locked balance in the provider sub-account, in 0G (string for precision). */
-  readonly availableOg: string
-  /** Required minimum, in 0G. */
-  readonly requiredOg: string
-  /** required − available, in 0G. */
-  readonly shortfallOg: string
-  /** Provider EOA the agent's brain is configured to use. */
-  readonly providerAddress: string
-
-  constructor(opts: {
-    availableOg: string
-    requiredOg: string
-    shortfallOg: string
-    providerAddress: string
-  }) {
-    super(
-      `Compute ledger sub-account short by ${opts.shortfallOg} 0G (provider ${opts.providerAddress.slice(0, 10)}…, locked ${opts.availableOg} of ${opts.requiredOg} required). Topup with: anima topup --compute 2`,
-    )
-    this.name = 'LedgerInsufficientError'
-    this.availableOg = opts.availableOg
-    this.requiredOg = opts.requiredOg
-    this.shortfallOg = opts.shortfallOg
-    this.providerAddress = opts.providerAddress
-  }
-}
-
-const LEDGER_ERROR_RE =
-  /insufficient balance: your locked balance is ([\d.]+)\s*0G, but the required minimum is ([\d.]+)\s*0G/i
-
-export function parseLedgerInsufficientError(
-  body: string,
-  providerAddress: string,
-): LedgerInsufficientError | null {
-  if (!body) return null
-  const m = body.match(LEDGER_ERROR_RE)
-  if (!m || !m[1] || !m[2]) return null
-  const available = Number.parseFloat(m[1])
-  const required = Number.parseFloat(m[2])
-  if (!Number.isFinite(available) || !Number.isFinite(required)) return null
-  const shortfall = Math.max(0, required - available)
-  return new LedgerInsufficientError({
-    availableOg: m[1],
-    requiredOg: m[2],
-    shortfallOg: shortfall.toFixed(6),
-    providerAddress,
-  })
 }
 
 /**
