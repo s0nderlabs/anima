@@ -15,6 +15,8 @@
  *   Daemon → Relay  : DaemonToRelay  (the response, possibly streamed for SSE)
  */
 
+import { createHmac } from 'node:crypto'
+
 /** Frames the relay sends down the daemon's outbound WS. */
 export type RelayToDaemon =
   | {
@@ -73,7 +75,13 @@ export const RELAY_SSE_HEAD_TIMEOUT_MS = 30_000
  * what the gateway server reads, to keep the tunnel narrow and avoid leaking
  * hop-by-hop or relay-internal headers.
  */
-export const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'last-event-id'] as const
+export const FORWARDED_REQUEST_HEADERS = [
+  'content-type',
+  'accept',
+  'last-event-id',
+  // v0.26: carry the SSE read-auth bearer token end-to-end to the daemon.
+  'authorization',
+] as const
 
 /** Response headers the daemon is allowed to surface back through the relay. */
 export const FORWARDED_RESPONSE_HEADERS = ['content-type', 'cache-control'] as const
@@ -88,10 +96,30 @@ export function isAllowedGatewayPath(path: string): boolean {
   const p = (path.split('?')[0] ?? '').replace(/\/+$/, '') || '/'
   if (p === '/healthz' || p === '/' || p === '/chat' || p === '/sync' || p === '/events')
     return true
+  // v0.26: web session listing + per-session history hydration (read routes).
+  if (p === '/sessions' || p === '/history') return true
+  // v0.27: device write-token grant/revoke (operator-signed) + the device list
+  // (readToken-gated) must be reachable by the browser through the relay. These
+  // are gated by the operator signature / read token, not by being unreachable —
+  // unlike /admin/* which stays blocked.
+  if (p === '/web-sessions' || p.startsWith('/web-session/')) return true
   if (p.startsWith('/approval/')) return true
   return false
 }
 
 export function isSsePath(path: string): boolean {
   return path === '/events' || path.startsWith('/events?')
+}
+
+/**
+ * v0.26 per-agent link credential. The daemon presents
+ * `relayAgentToken(secret, agentId)` on WS connect; the relay recomputes it
+ * with the SAME shared secret and timing-safe-compares. Because the token is
+ * an HMAC OVER the agentId, possessing one agent's token does NOT authorize
+ * registering under a DIFFERENT agentId — closing the shared-RELAY_TOKEN
+ * squatting/last-wins hijack (the prior shared token authorized ANY agentId).
+ * Kept byte-identical in the daemon copy (plugin-webapp/src/protocol.ts).
+ */
+export function relayAgentToken(secret: string, agentId: string): string {
+  return createHmac('sha256', secret).update(`anima-relay:${agentId}`).digest('hex')
 }

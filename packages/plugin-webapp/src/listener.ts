@@ -18,6 +18,7 @@ export class WebappListener {
     this.#client = new TunnelClient({
       relayUrl: opts.relayUrl,
       relayToken: opts.relayToken,
+      relaySecret: opts.relaySecret,
       agentId: opts.agentId,
       localEndpoint: opts.localEndpoint,
       localUnixSocketPath: opts.localUnixSocketPath,

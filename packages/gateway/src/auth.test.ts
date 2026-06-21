@@ -7,11 +7,18 @@ import {
   adminTickHash,
   approvalResponseHash,
   chatMessageHash,
+  currentReadToken,
   provisionMessageHash,
+  readTokenFor,
+  sessionGrantMessage,
   verifyAdminTickSig,
   verifyApprovalSig,
   verifyChatSig,
   verifyProvisionSig,
+  verifyReadToken,
+  verifySessionGrantSig,
+  verifyWebSessionRevokeSig,
+  webSessionRevokeMessage,
 } from './auth'
 import type { RuntimeConfig } from './runtime'
 
@@ -29,6 +36,10 @@ const CONFIG: RuntimeConfig = {
 async function sign(operatorPriv: Hex, hash: Hex): Promise<Hex> {
   const account = privateKeyToAccount(operatorPriv)
   return account.signMessage({ message: { raw: hash } })
+}
+
+async function signMsg(operatorPriv: Hex, message: string): Promise<Hex> {
+  return privateKeyToAccount(operatorPriv).signMessage({ message })
 }
 
 function makeRequest(): { req: ProvisionRequest; bootstrapPub: Hex; agentPriv: Hex } {
@@ -389,5 +400,196 @@ describe('approval sig verification', () => {
       expectedOperator: operator,
     })
     expect(r.ok).toBe(false)
+  })
+})
+
+describe('SSE read-auth token (v0.26)', () => {
+  const SECRET = 'read-secret-123'
+
+  test('accepts the current and previous bucket, rejects others', () => {
+    const now = 10 * 60 * 60 * 1000 + 5_000 // bucket 10, +5s in
+    const bucketMs = 60 * 60 * 1000
+    const current = readTokenFor(SECRET, Math.floor(now / bucketMs))
+    const prev = readTokenFor(SECRET, Math.floor(now / bucketMs) - 1)
+    const next = readTokenFor(SECRET, Math.floor(now / bucketMs) + 1)
+    const stale = readTokenFor(SECRET, Math.floor(now / bucketMs) - 2)
+    expect(verifyReadToken({ readSecret: SECRET, token: current, now })).toBe(true)
+    expect(verifyReadToken({ readSecret: SECRET, token: prev, now })).toBe(true)
+    // The future bucket is NOT accepted (no legitimate use; would widen replay).
+    expect(verifyReadToken({ readSecret: SECRET, token: next, now })).toBe(false)
+    expect(verifyReadToken({ readSecret: SECRET, token: stale, now })).toBe(false)
+  })
+
+  test('rejects a token minted with a different secret, and the empty token', () => {
+    const now = Date.now()
+    expect(
+      verifyReadToken({ readSecret: SECRET, token: currentReadToken('other', now), now }),
+    ).toBe(false)
+    expect(verifyReadToken({ readSecret: SECRET, token: '', now })).toBe(false)
+  })
+
+  test('currentReadToken equals readTokenFor at the current bucket', () => {
+    const now = 7 * 60 * 60 * 1000 + 123
+    expect(currentReadToken(SECRET, now)).toBe(
+      readTokenFor(SECRET, Math.floor(now / (60 * 60 * 1000))),
+    )
+  })
+
+  // Known-answer vector. The apps/web connection route mints the read token with
+  // a hand-copied HMAC (mintReadToken) that MUST match this — pin it so a drift
+  // surfaces here (and in the apps/web parity test) instead of as a silent 401.
+  test('readTokenFor matches the pinned cross-package vector', () => {
+    expect(readTokenFor('vector-secret', 5)).toBe(
+      '702385dcb647c5f7c092ad445618b7f50265520511b3f37d2d376cf9110770af',
+    )
+  })
+})
+
+describe('chat hash parity guard (v0.26 sessionId is NOT signed)', () => {
+  test('chatMessageHash depends only on message, ts, sandboxId', () => {
+    const ts = 1_700_000_000_000
+    const base = chatMessageHash('hello', ts, 'sbx-1')
+    // Same inputs → same hash (determinism, the apps/web parity anchor).
+    expect(chatMessageHash('hello', ts, 'sbx-1')).toBe(base)
+    // Different message/ts/sandbox → different hash.
+    expect(chatMessageHash('hello!', ts, 'sbx-1')).not.toBe(base)
+    expect(chatMessageHash('hello', ts + 1, 'sbx-1')).not.toBe(base)
+    expect(chatMessageHash('hello', ts, 'sbx-2')).not.toBe(base)
+  })
+})
+
+describe('session grant sig verification (v0.27)', () => {
+  const operatorPriv = generatePrivateKey()
+  const operator = privateKeyToAccount(operatorPriv).address
+  const base = {
+    deviceId: 'dev-1',
+    scope: 'write',
+    operator,
+    sandboxId: 'sb-1',
+    issuedAt: Date.now(),
+    expiresAt: 0,
+  }
+
+  test('valid grant from the iNFT owner verifies', async () => {
+    const sig = await signMsg(operatorPriv, sessionGrantMessage(base))
+    expect((await verifySessionGrantSig({ ...base, signature: sig })).ok).toBe(true)
+  })
+
+  test('grant signed by a non-owner is rejected (sovereignty)', async () => {
+    const sig = await signMsg(generatePrivateKey(), sessionGrantMessage(base))
+    expect(await verifySessionGrantSig({ ...base, signature: sig })).toEqual({
+      ok: false,
+      reason: 'sig-mismatch',
+    })
+  })
+
+  test('stale issuedAt → ts-stale', async () => {
+    const stale = { ...base, issuedAt: Date.now() - 10 * 60 * 1000 }
+    const sig = await signMsg(operatorPriv, sessionGrantMessage(stale))
+    expect(await verifySessionGrantSig({ ...stale, signature: sig })).toEqual({
+      ok: false,
+      reason: 'ts-stale',
+    })
+  })
+
+  test('future issuedAt → ts-future', async () => {
+    const fut = { ...base, issuedAt: Date.now() + 10 * 60 * 1000 }
+    const sig = await signMsg(operatorPriv, sessionGrantMessage(fut))
+    expect(await verifySessionGrantSig({ ...fut, signature: sig })).toEqual({
+      ok: false,
+      reason: 'ts-future',
+    })
+  })
+
+  test('expiresAt <= issuedAt → bad-expiry', async () => {
+    const now = Date.now()
+    const bad = { ...base, issuedAt: now, expiresAt: now - 1000 }
+    const sig = await signMsg(operatorPriv, sessionGrantMessage(bad))
+    expect(await verifySessionGrantSig({ ...bad, signature: sig })).toEqual({
+      ok: false,
+      reason: 'bad-expiry',
+    })
+  })
+
+  test('a finite future expiry is accepted', async () => {
+    const now = Date.now()
+    const g = { ...base, issuedAt: now, expiresAt: now + 30 * 24 * 60 * 60 * 1000 }
+    const sig = await signMsg(operatorPriv, sessionGrantMessage(g))
+    expect((await verifySessionGrantSig({ ...g, signature: sig })).ok).toBe(true)
+  })
+
+  test('a chat sig does NOT verify as a grant (disjoint message space)', async () => {
+    const ts = Date.now()
+    const chatSig = await sign(operatorPriv, chatMessageHash('hi', ts, 'sb-1'))
+    const r = await verifySessionGrantSig({
+      deviceId: 'dev-1',
+      scope: 'write',
+      operator,
+      sandboxId: 'sb-1',
+      issuedAt: ts,
+      expiresAt: 0,
+      signature: chatSig,
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  test('every grant field is load-bearing in the message', () => {
+    const m = sessionGrantMessage(base)
+    expect(sessionGrantMessage({ ...base, deviceId: 'dev-2' })).not.toBe(m)
+    expect(sessionGrantMessage({ ...base, scope: 'write+spend' })).not.toBe(m)
+    expect(sessionGrantMessage({ ...base, sandboxId: 'sb-2' })).not.toBe(m)
+    expect(sessionGrantMessage({ ...base, issuedAt: base.issuedAt + 1 })).not.toBe(m)
+    expect(sessionGrantMessage({ ...base, expiresAt: 999 })).not.toBe(m)
+  })
+
+  test('never-expire renders as "never" in the message', () => {
+    expect(sessionGrantMessage({ ...base, expiresAt: 0 })).toContain('expires: never')
+    expect(sessionGrantMessage({ ...base, expiresAt: 123 })).toContain('expires: 123')
+  })
+
+  test('pinned cross-package message vector (must equal apps/web hash.ts)', () => {
+    expect(
+      sessionGrantMessage({
+        deviceId: 'vector-device',
+        scope: 'write',
+        operator: '0x1111111111111111111111111111111111111111',
+        sandboxId: 'vector-sandbox',
+        issuedAt: 5,
+        expiresAt: 0,
+      }),
+    ).toBe(
+      'anima: authorize web device\n\nagent: vector-sandbox\noperator: 0x1111111111111111111111111111111111111111\ndevice: vector-device\nscope: write\nissued: 5\nexpires: never',
+    )
+  })
+
+  test('revoke message verifies + binds the tokenId', async () => {
+    const ts = Date.now()
+    const sig = await signMsg(
+      operatorPriv,
+      webSessionRevokeMessage({ tokenId: 'tok-A', sandboxId: 'sb-1', ts }),
+    )
+    expect(
+      (
+        await verifyWebSessionRevokeSig({
+          tokenId: 'tok-A',
+          sandboxId: 'sb-1',
+          ts,
+          operator,
+          signature: sig,
+        })
+      ).ok,
+    ).toBe(true)
+    // a sig for tok-A cannot revoke tok-B
+    expect(
+      (
+        await verifyWebSessionRevokeSig({
+          tokenId: 'tok-B',
+          sandboxId: 'sb-1',
+          ts,
+          operator,
+          signature: sig,
+        })
+      ).ok,
+    ).toBe(false)
   })
 })

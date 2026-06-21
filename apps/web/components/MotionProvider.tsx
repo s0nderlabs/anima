@@ -3,6 +3,7 @@
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import Lenis from 'lenis'
+import { usePathname } from 'next/navigation'
 import { type ReactNode, useEffect } from 'react'
 
 if (typeof window !== 'undefined') {
@@ -16,7 +17,18 @@ declare global {
 }
 
 export function MotionProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname()
+
   useEffect(() => {
+    // The console is a fixed, full-screen app surface with its OWN nested scroll
+    // containers (chat transcript, sessions list, agent dropdown, memory browser).
+    // Lenis hijacks wheel/touch globally to smooth-scroll the page — but the
+    // console page itself doesn't scroll (it's `fixed inset-0 overflow-hidden`),
+    // so Lenis just swallows the wheel and the nested scrollers never move.
+    // Smooth-scroll belongs to the marketing pages only; the app uses native
+    // scroll (with the scrollbar hidden via `.no-scrollbar`).
+    if (pathname?.startsWith('/console')) return
+
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduced) return
 
@@ -48,7 +60,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
       ScrollTrigger.killAll()
       window.__lenis = undefined
     }
-  }, [])
+  }, [pathname])
 
   return <>{children}</>
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { DaemonToRelay, RelayToDaemon } from './protocol'
+import { type DaemonToRelay, type RelayToDaemon, relayAgentToken } from './protocol'
 import { type RelayHandle, startRelay } from './relay'
 
 async function waitFor(cond: () => boolean, timeoutMs = 2000): Promise<void> {
@@ -17,7 +17,7 @@ async function waitFor(cond: () => boolean, timeoutMs = 2000): Promise<void> {
  * - GET /events (sse)  → sse-head + two sse-data chunks + sse-end
  * - POST /chat         → res 200 echoing the posted body
  */
-function mockDaemon(port: number, agentId: string, token = 'dev'): WebSocket {
+function mockDaemon(port: number, agentId: string, token = 'dev', resDelayMs = 0): WebSocket {
   const ws = new WebSocket(`ws://localhost:${port}/link?agentId=${agentId}&token=${token}`)
   const send = (f: DaemonToRelay) => ws.send(JSON.stringify(f))
   ws.addEventListener('open', () => send({ t: 'hello', agentId, version: 'test' }))
@@ -36,13 +36,18 @@ function mockDaemon(port: number, agentId: string, token = 'dev'): WebSocket {
       send({ t: 'sse-end', reqId })
       return
     }
-    send({
-      t: 'res',
-      reqId,
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ok: true, method, echoPath: path, echoBody: body ?? null }),
-    })
+    const sendRes = () =>
+      send({
+        t: 'res',
+        reqId,
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ok: true, method, echoPath: path, echoBody: body ?? null }),
+      })
+    // resDelayMs simulates a slow turn (long inference / approval round-trip) so
+    // the buffered non-SSE response arrives AFTER the server idleTimeout.
+    if (resDelayMs > 0) setTimeout(sendRes, resDelayMs)
+    else sendRes()
   })
   return ws
 }
@@ -108,6 +113,30 @@ describe('relay reverse-tunnel', () => {
     ws.close()
   })
 
+  test('non-SSE response slower than idleTimeout still returns 200 (srv.timeout override)', async () => {
+    // Regression guard for the relay idleTimeout blocker: the buffered /chat path
+    // writes ZERO bytes to the browser until the daemon replies, so without
+    // srv.timeout(req, 0) Bun resets the connection at idleTimeout — below the
+    // 5-min approval TTL. Drive it fast: idleTimeout 1s + a daemon that delays
+    // its res frame ~2.5s. Without the fix the fetch rejects (reset); with it, 200.
+    const slow = startRelay({ port: 0, hostname: '127.0.0.1', idleTimeout: 1 })
+    try {
+      const ws = mockDaemon(slow.port, 'slowpoke', 'dev', 2500)
+      await waitFor(() => slow.isAgentOnline('slowpoke'))
+      const r = await fetch(`http://127.0.0.1:${slow.port}/a/slowpoke/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'slow', ts: 1 }),
+      })
+      expect(r.status).toBe(200)
+      const j = (await r.json()) as { ok: boolean }
+      expect(j.ok).toBe(true)
+      ws.close()
+    } finally {
+      slow.stop()
+    }
+  })
+
   test('streams SSE events through the tunnel', async () => {
     const ws = mockDaemon(port, 'gamma')
     await waitFor(() => relay.isAgentOnline('gamma'))
@@ -158,5 +187,117 @@ describe('relay reverse-tunnel', () => {
     expect(relay.isAgentOnline('omega')).toBe(true)
     ws1.close()
     ws2.close()
+  })
+})
+
+describe('relay security — per-agent HMAC token binding (v0.26)', () => {
+  const SECRET = 'relay-hmac-secret-xyz'
+  let relay: RelayHandle
+  let port: number
+
+  beforeEach(() => {
+    relay = startRelay({
+      port: 0,
+      hostname: '127.0.0.1',
+      verifyToken: (agentId, token) => token === relayAgentToken(SECRET, agentId),
+    })
+    port = relay.port
+  })
+  afterEach(() => relay.stop())
+
+  test('relayAgentToken is deterministic and bound to the agentId', () => {
+    expect(relayAgentToken(SECRET, 'a')).toBe(relayAgentToken(SECRET, 'a'))
+    expect(relayAgentToken(SECRET, 'a')).not.toBe(relayAgentToken(SECRET, 'b'))
+    expect(relayAgentToken(SECRET, 'a')).not.toBe(relayAgentToken('other', 'a'))
+  })
+
+  // Known-answer vector. The daemon copy in packages/plugin-webapp/src/protocol.ts
+  // pins this SAME vector — if either copy's HMAC input drifts, one of the two
+  // tests fails in CI before a daemon can ever fail to link in production.
+  test('relayAgentToken matches the pinned cross-package vector', () => {
+    expect(relayAgentToken('vector-secret', 'vector-agent')).toBe(
+      '0451a196ae18bbfd089f84be5b311573febfc6dda7c106da068356b1c56a634c',
+    )
+  })
+
+  test('accepts a daemon presenting the correct HMAC token for its agentId', async () => {
+    const ws = mockDaemon(port, 'agent-x', relayAgentToken(SECRET, 'agent-x'))
+    await waitFor(() => relay.isAgentOnline('agent-x'))
+    expect(relay.isAgentOnline('agent-x')).toBe(true)
+    ws.close()
+  })
+
+  test('rejects a daemon presenting another agentId’s token (anti-squatting)', async () => {
+    // Token computed for 'agent-x' but the daemon claims to be 'agent-y'.
+    const ws = mockDaemon(port, 'agent-y', relayAgentToken(SECRET, 'agent-x'))
+    let opened = false
+    let closed = false
+    ws.addEventListener('open', () => {
+      opened = true
+    })
+    ws.addEventListener('close', () => {
+      closed = true
+    })
+    await waitFor(() => closed || opened, 1500).catch(() => {})
+    expect(relay.isAgentOnline('agent-y')).toBe(false)
+    try {
+      ws.close()
+    } catch {
+      /* ignore */
+    }
+  })
+})
+
+describe('relay security — cross-agent frame ownership (v0.26)', () => {
+  test('a daemon cannot resolve another agent’s in-flight reqId', async () => {
+    // Short request timeout so the hung request fails fast in the test.
+    const relay = startRelay({ port: 0, hostname: '127.0.0.1', requestTimeoutMs: 800 })
+    const port = relay.port
+    try {
+      // Daemon A: captures the reqId of any browser request but never responds.
+      let capturedReqId: string | null = null
+      const wsA = new WebSocket(`ws://127.0.0.1:${port}/link?agentId=victim&token=dev`)
+      wsA.addEventListener('open', () =>
+        wsA.send(JSON.stringify({ t: 'hello', agentId: 'victim', version: 't' })),
+      )
+      wsA.addEventListener('message', ev => {
+        const frame = JSON.parse(String((ev as MessageEvent).data)) as RelayToDaemon
+        if (frame.t === 'req') capturedReqId = frame.reqId
+      })
+
+      // Daemon B: a different agent that will try to inject a response for A's reqId.
+      const wsB = new WebSocket(`ws://127.0.0.1:${port}/link?agentId=attacker&token=dev`)
+      wsB.addEventListener('open', () =>
+        wsB.send(JSON.stringify({ t: 'hello', agentId: 'attacker', version: 't' })),
+      )
+
+      await waitFor(() => relay.isAgentOnline('victim') && relay.isAgentOnline('attacker'))
+
+      // Browser hits victim; A captures the reqId and hangs.
+      const respPromise = fetch(`http://127.0.0.1:${port}/a/victim/healthz`)
+      await waitFor(() => capturedReqId !== null)
+
+      // Attacker forges a res frame for the victim's reqId.
+      wsB.send(
+        JSON.stringify({
+          t: 'res',
+          reqId: capturedReqId,
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ injected: true }),
+        }),
+      )
+
+      const resp = await respPromise
+      const body = (await resp.json()) as { injected?: boolean; error?: string }
+      // The injection must NOT reach the browser; the request times out instead.
+      expect(body.injected).toBeUndefined()
+      expect(resp.status).toBe(504)
+
+      wsA.close()
+      wsB.close()
+    } finally {
+      relay.stop()
+    }
   })
 })

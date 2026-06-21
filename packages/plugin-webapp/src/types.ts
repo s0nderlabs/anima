@@ -14,8 +14,14 @@
 export interface WebappRuntimeContext {
   /** WS URL of the relay's daemon-link endpoint, e.g. `wss://relay.example.com/link`. */
   relayUrl: string
-  /** Token presented to the relay on connect. NEVER written to the activity log. */
+  /** Legacy token presented to the relay on connect. NEVER written to the activity log. */
   relayToken: string
+  /**
+   * v0.26 per-agent link secret. When set, the daemon presents an HMAC of the
+   * agentId instead of the raw token so the relay binds the credential to this
+   * agent (anti-squatting). NEVER written to the activity log.
+   */
+  relaySecret?: string
   /**
    * Routing id the relay registers this agent under. The browser reaches the
    * agent at `<relayHttpBase>/a/<agentId>/...`. Treat as a SECRET slug (not the

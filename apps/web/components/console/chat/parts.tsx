@@ -12,17 +12,21 @@
 // runs, and a warm (never-red) error row.
 
 import { AnimatePresence, motion } from 'framer-motion'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { DUR, EASE } from '@/lib/motion'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { useRevealedText } from './useRevealedText'
 
-export const EASE = [0.22, 1, 0.36, 1] as const
+export { EASE }
 
 export type ToolStatus = 'running' | 'ok' | 'failed'
 export type ChatItem =
-  | { kind: 'op'; id: string; text: string }
-  | { kind: 'assistant'; id: string; text: string }
+  // `instant` marks turns SEEDED from history (a session switch / reload) so they
+  // render fully at once — no entrance animation, no paced typewriter reveal.
+  // Live turns omit it and animate normally.
+  | { kind: 'op'; id: string; text: string; instant?: boolean }
+  | { kind: 'assistant'; id: string; text: string; instant?: boolean }
   | {
       kind: 'tool'
       id: string
@@ -71,7 +75,7 @@ function IconButton({
 function TurnActions({ copyText, onRetry }: { copyText: string; onRetry?: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="flex items-center gap-0.5 pt-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
+    <div className="-ml-1 flex items-center gap-0.5 pt-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
       <IconButton
         label="Copy reply"
         onClick={() => {
@@ -144,7 +148,7 @@ function ToolRow({
   const label = status === 'running' ? 'running' : status
   return (
     <div className="flex items-center gap-1.5 font-mono text-[12px] text-[var(--color-ink-3)]">
-      <span className={status === 'running' ? 'animate-pulse' : ''}>{glyph}</span>
+      <span className={status === 'running' ? 'anima-thinking-shimmer' : ''}>{glyph}</span>
       <span className="text-[var(--color-ink-2)]">{name}</span>
       {status === 'failed' ? (
         <span className="text-[var(--color-ink)] underline decoration-[var(--color-border-strong)]">
@@ -190,13 +194,11 @@ function ErrorRow({ text, onRetry }: { text: string; onRetry?: () => void }) {
 }
 
 // A single revealed assistant fragment (paces the final string into bursts).
-function AssistantBody({ text }: { text: string }) {
-  const { shown, done } = useRevealedText(text)
-  return (
-    <div className="text-[var(--color-ink)]">
-      <MarkdownRenderer content={shown} isAnimating={!done} />
-    </div>
-  )
+// `instant` (seeded history) renders the whole string at once — no replayed
+// typewriter when switching back into an existing thread.
+function AssistantBody({ text, instant }: { text: string; instant?: boolean }) {
+  const { shown, done } = useRevealedText(text, !instant)
+  return <MarkdownRenderer content={shown} isAnimating={!done} />
 }
 
 type Group =
@@ -226,11 +228,13 @@ function AgentTurn({
   thinking,
   retryText,
   onRetry,
+  instant,
 }: {
   items: ChatItem[]
   thinking?: boolean
   retryText?: string
   onRetry?: (text: string) => void
+  instant?: boolean
 }) {
   const assistantText = items
     .filter(it => it.kind === 'assistant')
@@ -239,13 +243,11 @@ function AgentTurn({
   const hasAssistant = assistantText.length > 0
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      initial={instant ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.45, ease: EASE }}
-      className="group grid grid-cols-[30px_minmax(0,1fr)] gap-3.5"
+      transition={{ duration: DUR.base, ease: EASE }}
+      className="group min-w-0 space-y-2.5"
     >
-      <AnimaMark />
-      <div className="min-w-0 space-y-2 pt-0.5">
         {items.map(it => {
           if (it.kind === 'tool')
             return (
@@ -265,7 +267,8 @@ function AgentTurn({
                 onRetry={it.retry && onRetry ? () => onRetry(it.retry as string) : undefined}
               />
             )
-          if (it.kind === 'assistant') return <AssistantBody key={it.id} text={it.text} />
+          if (it.kind === 'assistant')
+            return <AssistantBody key={it.id} text={it.text} instant={it.instant} />
           return null
         })}
         {thinking ? <ThinkingIndicator /> : null}
@@ -275,20 +278,19 @@ function AgentTurn({
             onRetry={retryText && onRetry ? () => onRetry(retryText) : undefined}
           />
         ) : null}
-      </div>
     </motion.div>
   )
 }
 
-function UserTurn({ items }: { items: ChatItem[] }) {
+function UserTurn({ items, instant }: { items: ChatItem[]; instant?: boolean }) {
   return (
     <div className="flex flex-col items-end gap-1.5">
       {items.map(it => (
         <motion.div
           key={it.id}
-          initial={{ opacity: 0, y: 6 }}
+          initial={instant ? false : { opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: EASE }}
+          transition={{ duration: DUR.base, ease: EASE }}
           className="max-w-[80%] rounded-[18px] rounded-br-sm bg-[var(--color-cream-deep)] px-4 py-2.5 text-[15px] leading-[1.55] text-[var(--color-ink)]"
         >
           {it.kind === 'op' ? it.text : null}
@@ -310,11 +312,17 @@ export function Transcript({
   const groups = groupTurns(items)
   const lastIsUser = items[items.length - 1]?.kind === 'op'
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-10">
       {groups.map((g, i) => {
         const key = g.items[0]?.id ?? `g${i}`
         const isLast = i === groups.length - 1
-        if (g.side === 'user') return <UserTurn key={key} items={g.items} />
+        // A group seeded from history (all its op/assistant items carry `instant`)
+        // renders at once. After a switch the transcript is homogeneous (cleared
+        // then seeded), so this never mixes a live turn into a seeded group.
+        const instant = g.items.some(
+          it => (it.kind === 'op' || it.kind === 'assistant') && it.instant,
+        )
+        if (g.side === 'user') return <UserTurn key={key} items={g.items} instant={instant} />
         return (
           <AgentTurn
             key={key}
@@ -322,6 +330,7 @@ export function Transcript({
             retryText={g.retryText}
             onRetry={onRetry}
             thinking={pending && isLast && !lastIsUser}
+            instant={instant}
           />
         )
       })}
@@ -330,13 +339,9 @@ export function Transcript({
         <motion.div
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: EASE }}
-          className="grid grid-cols-[30px_minmax(0,1fr)] gap-3.5"
+          transition={{ duration: DUR.base, ease: EASE }}
         >
-          <AnimaMark />
-          <div className="pt-0.5">
-            <ThinkingIndicator />
-          </div>
+          <ThinkingIndicator />
         </motion.div>
       ) : null}
     </div>
@@ -373,8 +378,7 @@ export function ScrollToBottomPill({ onClick }: { onClick: () => void }) {
 
 export function EmptyState({ title, sub }: { title: string; sub: string }) {
   return (
-    <div className="flex flex-col items-center gap-4 text-center">
-      <AnimaMark size={34} />
+    <div className="flex flex-col items-center gap-3 text-center">
       <p
         className="font-display font-light leading-[1.15] text-[var(--color-ink)]"
         style={{
@@ -389,14 +393,6 @@ export function EmptyState({ title, sub }: { title: string; sub: string }) {
   )
 }
 
-const FIRST_PROMPTS = [
-  'ask me to remember something',
-  "check the agent's onchain balance",
-  'what did we decide yesterday?',
-  'what time is it on the host?',
-  'summarize the agent’s recent activity',
-]
-
 export function Composer({
   value,
   onChange,
@@ -405,7 +401,6 @@ export function Composer({
   pending = false,
   blocked = false,
   hasMessages = false,
-  hint,
 }: {
   value: string
   onChange: (v: string) => void
@@ -414,27 +409,19 @@ export function Composer({
   pending?: boolean
   blocked?: boolean
   hasMessages?: boolean
-  hint?: string
 }) {
   const empty = value.trim().length === 0
   const canSend = !blocked && !pending && !empty
 
-  // Rotated literary prompt for the very first message, picked once on the
-  // client (null-then-set) to avoid a hydration mismatch.
-  const [firstPrompt, setFirstPrompt] = useState<string | null>(null)
-  useEffect(() => {
-    setFirstPrompt(FIRST_PROMPTS[Math.floor(Math.random() * FIRST_PROMPTS.length)])
-  }, [])
-
   const placeholder = useMemo(() => {
     if (blocked) return 'connecting to your agent…'
     if (hasMessages) return 'what else?'
-    return firstPrompt ? `Message your agent — e.g. ${firstPrompt}` : 'Message your agent…'
-  }, [blocked, hasMessages, firstPrompt])
+    return 'Message your agent…'
+  }, [blocked, hasMessages])
 
   return (
-    <div className="pt-2">
-      <div className="relative flex items-center rounded-[24px] border border-[var(--color-border)] bg-[var(--color-paper)] py-2.5 pl-5 pr-[52px] shadow-[0_8px_28px_-22px_rgba(16,15,9,0.45)] transition-colors focus-within:border-[var(--color-border-strong)]">
+    <div className="pt-4">
+      <div className="relative flex items-end rounded-[26px] border border-[var(--color-border)] bg-[var(--color-paper)] py-3.5 pl-5 pr-[54px] shadow-[var(--shadow-card)]">
         <textarea
           rows={1}
           value={value}
@@ -457,9 +444,9 @@ export function Composer({
             }
           }}
           placeholder={placeholder}
-          className="max-h-[200px] w-full resize-none bg-transparent font-body text-[15px] leading-[1.55] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-3)] disabled:opacity-60"
+          className="max-h-[200px] w-full resize-none bg-transparent font-body text-[15.5px] leading-[1.7] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-3)] disabled:opacity-50"
         />
-        <div className="absolute right-2.5 top-1/2 h-9 w-9 -translate-y-1/2">
+        <div className="absolute bottom-2 right-2 h-9 w-9">
           <AnimatePresence mode="wait" initial={false}>
             {pending ? (
               <motion.button
@@ -468,10 +455,10 @@ export function Composer({
                 aria-label="Stop"
                 onClick={onStop}
                 disabled={!onStop}
-                initial={{ opacity: 0, scale: 0.8 }}
+                initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.8 }}
-                transition={{ duration: 0.15, ease: EASE }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ duration: DUR.xfast, ease: EASE }}
                 className="grid h-9 w-9 place-items-center rounded-full bg-[var(--color-ink)] text-[var(--color-cream)] transition-transform hover:-translate-y-px active:scale-95 disabled:cursor-default"
               >
                 <span
@@ -484,13 +471,15 @@ export function Composer({
                 key="send"
                 type="button"
                 aria-label="Send"
-                disabled={!canSend}
+                // Always solid ink — no grey-out on empty input. Sending an empty
+                // message is a no-op (the parent's send() guards it), so the
+                // control stays visually confident rather than dimmed.
                 onClick={onSend}
-                initial={{ opacity: 0, scale: 0.8 }}
+                initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.8 }}
-                transition={{ duration: 0.15, ease: EASE }}
-                className="group/send grid h-9 w-9 place-items-center rounded-full bg-[var(--color-ink)] text-[var(--color-cream)] transition-all hover:-translate-y-px hover:shadow-[0_6px_16px_-8px_rgba(16,15,9,0.6)] active:scale-95 disabled:translate-y-0 disabled:bg-[color-mix(in_oklab,var(--color-ink)_18%,transparent)] disabled:shadow-none"
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ duration: DUR.xfast, ease: EASE }}
+                className="group/send grid h-9 w-9 place-items-center rounded-full bg-[var(--color-ink)] text-[var(--color-cream)] transition-[transform,box-shadow] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-px hover:shadow-[0_6px_16px_-8px_rgba(16,15,9,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-strong)] active:scale-95"
               >
                 <svg
                   width="16"
@@ -513,11 +502,6 @@ export function Composer({
           </AnimatePresence>
         </div>
       </div>
-      {hint ? (
-        <p className="mt-2 text-center font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
-          {hint}
-        </p>
-      ) : null}
     </div>
   )
 }

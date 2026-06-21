@@ -8,7 +8,7 @@ import { readAgentEoa } from '@/lib/agent-eoa-cache'
 import { zgMainnet } from '@/lib/chain/chain'
 import { type AgentChainMeta, fetchOwner, getAgentChainMetaByTokenId } from '@/lib/chain/inft'
 import { getLabelByAgentEoa } from '@/lib/chain/sann'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { type ReactNode, useEffect, useState } from 'react'
 import { use as usePromise } from 'react'
 import type { Address } from 'viem'
@@ -31,6 +31,8 @@ export default function AgentDetailLayout(props: {
 
 function DetailShell({ tokenId, children }: { tokenId: bigint; children: ReactNode }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const isChat = !!pathname && /\/chat\/?$/.test(pathname)
   const siwe = useSiwe()
   const address = siwe.address
   const client = usePublicClient({ chainId: zgMainnet.id })
@@ -88,26 +90,36 @@ function DetailShell({ tokenId, children }: { tokenId: bigint; children: ReactNo
     }
   }, [client, address, tokenId])
 
+  // SIWE + ownerOf gates run for every tab. Once authenticated and error-free,
+  // the chat route renders full-bleed (the ConsoleChatShell is a fixed,
+  // self-chrome surface), while the other tabs keep the padded container +
+  // AgentDetailHeader.
+  if (siwe.status !== 'authenticated' || error) {
+    return (
+      <div className="mx-auto w-full max-w-[var(--container-wrap)] px-6 pb-32 pt-28 sm:px-8 sm:pt-32">
+        {siwe.status !== 'authenticated' ? (
+          <ConnectGate />
+        ) : (
+          <div className="grid gap-3 pt-2">
+            <span className="kicker">Agent · Access</span>
+            <p className="text-[15.5px] leading-[1.6] text-[var(--color-ink-2)]">{error}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  if (isChat) return <>{children}</>
+
   return (
     <div className="mx-auto w-full max-w-[var(--container-wrap)] px-6 pb-32 pt-28 sm:px-8 sm:pt-32">
-      {siwe.status !== 'authenticated' ? (
-        <ConnectGate />
-      ) : error ? (
-        <div className="grid gap-3 pt-2">
-          <span className="kicker">Agent · Access</span>
-          <p className="text-[15.5px] leading-[1.6] text-[var(--color-ink-2)]">{error}</p>
-        </div>
-      ) : (
-        <>
-          <AgentDetailHeader
-            tokenId={tokenId}
-            subname={ctx.subname ?? null}
-            agentEOA={ctx.agentEOA ?? null}
-            meta={meta}
-          />
-          {children}
-        </>
-      )}
+      <AgentDetailHeader
+        tokenId={tokenId}
+        subname={ctx.subname ?? null}
+        agentEOA={ctx.agentEOA ?? null}
+        meta={meta}
+      />
+      {children}
     </div>
   )
 }

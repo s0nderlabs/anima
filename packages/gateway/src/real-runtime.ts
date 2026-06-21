@@ -1,7 +1,14 @@
+import { statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyPerms, applyYolo, explorerTxUrl, newEventId } from '@s0nderlabs/anima-core'
+import {
+  applyPerms,
+  applyYolo,
+  explorerTxUrl,
+  newEventId,
+  sanitizeChannelKey,
+} from '@s0nderlabs/anima-core'
 import { type ParsedBypass, parseBypassCommand } from '@s0nderlabs/anima-plugin-telegram'
 import type { Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -14,21 +21,29 @@ import type {
   RuntimeAdapter,
   RuntimeConfig,
   TriggerTopupTickResult,
+  WebSessionMeta,
 } from './runtime'
+import { WebSessionStore } from './web-session-store'
 
 /**
  * Mirror of dispatchTelegramBypass for the TUI /chat HTTP path. Runs BEFORE
  * brain.infer so /yolo /perms /reset operate without burning compute.
  */
-async function dispatchBypass(bypass: ParsedBypass, r: BuiltRuntime): Promise<string> {
+async function dispatchBypass(
+  bypass: ParsedBypass,
+  r: BuiltRuntime,
+  channelKey: string,
+): Promise<string> {
   switch (bypass.command) {
     case '/stop':
       return 'no active turn to stop here.'
     case '/new':
     case '/reset':
       try {
-        await r.brain.clearChannel('tui:stdin')
-        return 'conversation reset (TUI channel cleared).'
+        // v0.26: clear the CALLER's channel, not a hardcoded one. A web session
+        // (web:<id>) that types /reset must wipe its own thread, not tui:stdin.
+        await r.brain.clearChannel(channelKey)
+        return 'conversation reset.'
       } catch (err) {
         return `reset failed: ${(err as Error).message?.slice(0, 200) ?? 'unknown'}`
       }
@@ -87,6 +102,12 @@ function logTurnFailure(
   }
 }
 
+/** Collapse whitespace + cap a session title to a single short line. */
+function truncateTitle(s: string): string {
+  const oneLine = s.replace(/\s+/g, ' ').trim()
+  return oneLine.length > 60 ? `${oneLine.slice(0, 57)}...` : oneLine
+}
+
 export interface RealRuntimeOpts {
   approvals: ApprovalRelay
   /** Optional override of the agent state directory. Default `${TMPDIR}/anima-gateway/<agentId>`. */
@@ -109,7 +130,11 @@ export interface RealRuntimeOpts {
 export class RealRuntime implements RuntimeAdapter {
   #approvals: ApprovalRelay
   #agentDirRoot: string
+  /** Resolved per-agent state dir (`${agentDirRoot}/<agentId>`), set in start(). */
+  #agentDir: string | null = null
   #runtime: BuiltRuntime | null = null
+  // v0.27: device-session store, constructed in start() once agentDir resolves.
+  #webSessions: WebSessionStore | null = null
   #ready = false
   #stopping = false
   #drainInbound: (() => Promise<void>) | null = null
@@ -150,7 +175,12 @@ export class RealRuntime implements RuntimeAdapter {
     this.#network = opts.config.network
     const agentId = await this.#agentIdFromConfig(opts.config)
     const agentDir = join(this.#agentDirRoot, agentId)
+    this.#agentDir = agentDir
     await mkdir(agentDir, { recursive: true })
+    // Device-session store lives beside conversations/ in the runtime tree, so
+    // device tokens survive a daemon restart (only an OS reboot / TMPDIR wipe
+    // clears them, forcing a one-time re-grant).
+    this.#webSessions = new WebSessionStore({ path: join(agentDir, 'web-sessions.json') })
 
     const runtime = await buildAnimaRuntime({
       config: opts.config,
@@ -223,6 +253,72 @@ export class RealRuntime implements RuntimeAdapter {
     return this.#runtime?.permission.getMode()
   }
 
+  /** v0.27: the device-session store (null until start() resolves agentDir). */
+  webSessionStore(): WebSessionStore | null {
+    return this.#webSessions
+  }
+
+  /**
+   * v0.26: list web conversation sessions. Sessions are NOT a separate store —
+   * each is the brain's `web:<id>` history channel (non-empty only). Title is
+   * the first user message truncated; updatedAt is the channel JSONL mtime so
+   * the console can sort/most-recent without a metadata sidecar.
+   */
+  listWebSessions(): WebSessionMeta[] {
+    const brain = this.#runtime?.brain
+    if (!brain) return []
+    const convDir = this.#agentDir ? join(this.#agentDir, 'conversations') : null
+    const out: WebSessionMeta[] = []
+    for (const key of brain.listChannels()) {
+      if (!key.startsWith('web:')) continue
+      const id = key.slice('web:'.length)
+      const history = brain.getChannelHistory(key)
+      // Title = first REAL user message. After compaction the channel's first
+      // user message is a synthetic `<previous-context-summary>` wrapper
+      // (compaction.ts) — skip it so titles don't degrade to the summary.
+      const firstUser = history.find(
+        m =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.trim() &&
+          !m.content.startsWith('<previous-context-summary>'),
+      )
+      const title = firstUser ? truncateTitle(firstUser.content) : 'New Session'
+      let updatedAt: number | undefined
+      if (convDir) {
+        try {
+          updatedAt = statSync(join(convDir, `${sanitizeChannelKey(key)}.jsonl`)).mtimeMs
+        } catch {
+          /* channel may be in-memory only (not yet persisted); leave undefined */
+        }
+      }
+      out.push({ id, title, messageCount: history.length, updatedAt })
+    }
+    out.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    return out
+  }
+
+  /**
+   * v0.26: rehydrate one session's user/assistant turns so the console resumes
+   * the thread across reloads. Tool/system messages are omitted (the live SSE
+   * surface renders tool rows during a turn).
+   */
+  getSessionHistory(sessionId: string): Array<{ role: 'user' | 'assistant'; content: string }> {
+    const brain = this.#runtime?.brain
+    if (!brain) return []
+    const out: Array<{ role: 'user' | 'assistant'; content: string }> = []
+    for (const m of brain.getChannelHistory(`web:${sessionId}`)) {
+      if (
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.content === 'string' &&
+        m.content
+      ) {
+        out.push({ role: m.role, content: m.content })
+      }
+    }
+    return out
+  }
+
   async runChatTurn(input: ChatTurnInput): Promise<ChatTurnResult> {
     if (!this.#runtime) throw new Error('runtime-not-started')
     const r = this.#runtime
@@ -233,12 +329,16 @@ export class RealRuntime implements RuntimeAdapter {
       data: { source: 'stdin', text: input.message },
     })
     const startedAt = Date.now()
+    // v0.26: resolve the session channel ONCE so the bypass path (/reset, /new)
+    // and brain.infer operate on the SAME channel. Web turns pass `web:<id>`;
+    // absent (TUI) defaults to `tui:stdin`.
+    const channelKey = input.channelKey ?? 'tui:stdin'
 
     // v0.20.0: bypass commands (/yolo /perms /reset) intercept BEFORE brain.infer
     // so the TUI thin-client gets the same control surface as TG.
     const bypass = parseBypassCommand(input.message)
     if (bypass) {
-      const reply = await dispatchBypass(bypass, r)
+      const reply = await dispatchBypass(bypass, r, channelKey)
       return {
         response: reply,
         toolCalls: [],
@@ -253,7 +353,10 @@ export class RealRuntime implements RuntimeAdapter {
         payload: { label: 'user-message', data: input.message },
         ts: input.ts,
       },
-      channelKey: 'tui:stdin',
+      // v0.26: per-session routing (resolved above). Web turns pass
+      // `web:<sessionId>` to isolate each thread's history; absent (TUI)
+      // defaults to `tui:stdin`. NOT part of the signed chatMessageHash.
+      channelKey,
       onCompactionEvent: ev => {
         this.#events?.publish('context-compacted', ev)
         void r.activity

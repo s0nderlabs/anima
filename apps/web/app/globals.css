@@ -9,7 +9,7 @@
   --color-cream-warm: #f0e8d6;
   --color-ink: #100f09;
   --color-ink-2: #525251;
-  --color-ink-3: #8b8b88;
+  --color-ink-3: #76756f;
   --color-border: rgba(16, 15, 9, 0.09);
   --color-border-strong: rgba(16, 15, 9, 0.2);
 
@@ -239,9 +239,9 @@ html.dark {
 
 @utility kicker {
   font-family: var(--font-mono), "Geist Mono", ui-monospace, monospace;
-  font-size: 11.5px;
+  font-size: 11px;
   letter-spacing: 0.06em;
-  color: var(--color-ink-2);
+  color: var(--color-ink-3);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -299,8 +299,8 @@ html.dark {
    Static, so it lives here once instead of being re-emitted as an inline
    <style> on every render and every concurrent message instance. */
 .anima-md {
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 15.5px;
+  line-height: 1.72;
   color: var(--color-ink);
 }
 .anima-md [data-streamdown="code-block"] {
@@ -318,7 +318,6 @@ html.dark {
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;
-  text-transform: lowercase;
   color: var(--color-ink-3);
 }
 .anima-md [data-streamdown="code-block-header"]:has(span:empty) {
@@ -330,7 +329,7 @@ html.dark {
   box-shadow: none !important;
   margin: 0;
   padding: 0.5rem 0.9rem 0.9rem;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
 }
 .anima-md [data-streamdown="code-block-body"] code {
@@ -345,31 +344,50 @@ html.dark {
 .anima-md code:not([class*="language-"]) {
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-family: var(--font-mono);
-  background-color: color-mix(in oklab, var(--color-ink) 5%, transparent);
-  color: var(--color-ink-2);
+  background-color: color-mix(in oklab, var(--color-ink) 7%, transparent);
+  color: var(--color-ink);
 }
-.anima-md table {
-  width: 100%;
-  border-collapse: collapse;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  font-feature-settings: "tnum" 1;
-  margin: 0.75rem 0;
-}
-.anima-md th,
-.anima-md td {
-  border: 1px solid var(--color-border);
-  padding: 0.4rem 0.7rem;
-  text-align: left;
-}
-.anima-md thead {
-  background: color-mix(in oklab, var(--color-ink) 4%, transparent);
-}
+/* Tables are styled entirely via the component overrides in MarkdownRenderer
+   (one hairline frame, tinted header, divide-y rows). No element-level table
+   CSS here, so Streamdown's default toolbar/wrapper never double-borders. */
 .anima-md [data-streamdown="mermaid-block"] {
   font-family: var(--font-body);
 }
 .dark .anima-md [data-streamdown="mermaid-block"] svg {
   filter: invert(0.92) hue-rotate(180deg) saturate(0.85) brightness(0.95) !important;
+}
+
+/* Hide scrollbars while keeping scroll (console sidebar lists). */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle, on-brand scrollbar for the chat transcript — a thin ink pill at the
+   panel's right edge (Claude/ChatGPT pattern), inset from the edge so it reads
+   as part of the surface rather than a chunky OS bar. The viewport is full-width
+   so this sits at the panel edge; the content inside is centered separately. */
+.subtle-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-ink) 18%, transparent) transparent;
+}
+.subtle-scroll::-webkit-scrollbar {
+  width: 12px;
+}
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--color-ink) 18%, transparent);
+  border-radius: 9999px;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+}
+.subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--color-ink) 32%, transparent);
 }

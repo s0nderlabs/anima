@@ -49,21 +49,27 @@ export function MarkdownRenderer({ content, isAnimating = false }: MarkdownRende
           components={{
             // Never override pre/code (would double Mermaid containers) — CSS only.
             h1: ({ children }) => (
-              <p className="mb-1.5 mt-3 font-semibold text-[15px] text-[var(--color-ink)]">
+              <p
+                className="mb-2 mt-5 font-display text-[20px] font-medium leading-tight text-[var(--color-ink)] first:mt-0"
+                style={{ fontVariationSettings: '"opsz" 28, "SOFT" 24, "WONK" 0' }}
+              >
                 {children}
               </p>
             ),
             h2: ({ children }) => (
-              <p className="mb-1.5 mt-3 font-semibold text-[14.5px] text-[var(--color-ink)]">
+              <p
+                className="mb-2 mt-4 font-display text-[17px] font-medium leading-snug text-[var(--color-ink)] first:mt-0"
+                style={{ fontVariationSettings: '"opsz" 22, "SOFT" 24, "WONK" 0' }}
+              >
                 {children}
               </p>
             ),
             h3: ({ children }) => (
-              <p className="mb-1 mt-2.5 font-semibold text-[14px] text-[var(--color-ink)]">
+              <p className="mb-1.5 mt-3 font-semibold text-[15px] text-[var(--color-ink)] first:mt-0">
                 {children}
               </p>
             ),
-            p: ({ children }) => <p className="mb-2 leading-[1.65] last:mb-0">{children}</p>,
+            p: ({ children }) => <p className="mb-2 leading-[1.72] last:mb-0">{children}</p>,
             ul: ({ children }) => <ul className="mb-2 ml-5 list-disc space-y-1">{children}</ul>,
             ol: ({ children }) => <ol className="mb-2 ml-5 list-decimal space-y-1">{children}</ol>,
             li: ({ children }) => <li className="leading-[1.6]">{children}</li>,
@@ -87,6 +93,34 @@ export function MarkdownRenderer({ content, isAnimating = false }: MarkdownRende
             ),
             em: ({ children }) => <span className="text-[var(--color-ink-2)]">{children}</span>,
             hr: () => <hr className="my-3 h-px border-none bg-[var(--color-border)]" />,
+            // Tables: one clean editorial frame. Overriding the table family
+            // replaces Streamdown's default table block (which ships a
+            // copy/download/fullscreen toolbar AND its own bordered wrapper) so
+            // we don't get a double-bordered box. A single hairline frame, a
+            // tinted header, and divide-y row separators.
+            table: ({ children }) => (
+              <div className="my-3 overflow-x-auto rounded-[10px] border border-[var(--color-border)]">
+                <table className="w-full border-collapse font-mono text-[12.5px] [font-feature-settings:'tnum'_1]">
+                  {children}
+                </table>
+              </div>
+            ),
+            thead: ({ children }) => (
+              <thead className="border-b border-[var(--color-border)] bg-[color-mix(in_oklab,var(--color-ink)_4%,transparent)]">
+                {children}
+              </thead>
+            ),
+            tbody: ({ children }) => (
+              <tbody className="divide-y divide-[var(--color-border)]">{children}</tbody>
+            ),
+            th: ({ children }) => (
+              <th className="px-3.5 py-2 text-left font-semibold text-[var(--color-ink)]">
+                {children}
+              </th>
+            ),
+            td: ({ children }) => (
+              <td className="px-3.5 py-2 text-left text-[var(--color-ink-2)]">{children}</td>
+            ),
           }}
         >
           {preprocessContent(content)}

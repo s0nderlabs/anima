@@ -1,11 +1,18 @@
 'use client'
 
-import { useSiwe } from '@/components/SiweContext'
+// Live chat surface for one agent SESSION. Controlled: the parent
+// (ConsoleChatShell) owns the relay connection + RelayGatewayClient + the
+// active sessionId, so the agent rail and session strip share one connection
+// and the chat re-keys per session. This component keeps the transcript,
+// intent-aware scroll, SSE tool-row/approval handling, and the approval modal.
+//
+// On a session switch (sessionId change) the transcript is cleared and
+// rehydrated from the daemon (client.getHistory) so a thread resumes across
+// reloads. Per-message chat is signed with the operator wallet by the client.
+
 import { RelayGatewayClient } from '@/lib/gateway/relay-client'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Hex } from 'viem'
-import { useSignMessage } from 'wagmi'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   type ChatItem,
   Composer,
@@ -16,10 +23,9 @@ import {
   Transcript,
 } from './parts'
 
-type Connection = { relayUrl: string; agentId: string }
-type ConnState =
+export type ChatConnState =
   | { phase: 'loading' }
-  | { phase: 'ready'; conn: Connection }
+  | { phase: 'ready' }
   | { phase: 'error'; reason: string }
 
 interface PendingApproval {
@@ -39,15 +45,47 @@ interface PendingApproval {
 let _idSeq = 0
 const nextId = () => `m${++_idSeq}-${Date.now()}`
 
-export function ChatPanel({ tokenId }: { tokenId: bigint }) {
-  const siwe = useSiwe()
-  const reduce = useReducedMotion()
-  const { signMessageAsync } = useSignMessage()
-  const signRef = useRef(signMessageAsync)
-  signRef.current = signMessageAsync
-  const signRaw = useCallback((hash: Hex) => signRef.current({ message: { raw: hash } }), [])
+// Centered content column. The scroll VIEWPORT is full-width (so its scrollbar
+// sits at the panel's right edge, Claude/ChatGPT style), while the transcript,
+// composer, and empty state are centered to this column inside it.
+const CENTER = 'mx-auto w-full max-w-[720px] px-5 sm:px-9'
 
-  const [conn, setConn] = useState<ConnState>({ phase: 'loading' })
+export function ChatPanel({
+  client,
+  connState,
+  sessionId,
+  className = 'relative mx-auto flex h-full w-full max-w-[720px] flex-col',
+  onPendingChange,
+  composerOverride,
+  onWriteUnauthorized,
+  emptySub = "You're connected from this browser, anywhere, and chatting on the live agent.",
+}: {
+  client: RelayGatewayClient | null
+  connState: ChatConnState
+  /** Active session id; turns route to channelKey `web:<sessionId>`. */
+  sessionId: string
+  className?: string
+  /**
+   * Reports turn-in-flight state to the shell so it can lock session/agent
+   * switching while a turn runs. Locking is what keeps the agent-global SSE
+   * tool-row/approval stream from bleeding into another session: a switch can
+   * only happen between turns, never mid-turn.
+   */
+  onPendingChange?: (pending: boolean) => void
+  /**
+   * v0.27: when the daemon enforces write-auth and this device holds no token,
+   * the shell passes an "Authorize this device" card to render IN PLACE of the
+   * composer. When unset, the normal composer shows.
+   */
+  composerOverride?: React.ReactNode
+  /** Called when a write 401s (device token revoked/expired) so the shell can re-prompt. */
+  onWriteUnauthorized?: () => void
+  /** Composer hint line (varies with write-auth mode). */
+  /** Empty-state subtitle (varies with write-auth mode). */
+  emptySub?: string
+}) {
+  const reduce = useReducedMotion()
+
   const [items, setItems] = useState<ChatItem[]>([])
   const [pending, setPending] = useState(false)
   const [approval, setApproval] = useState<PendingApproval | null>(null)
@@ -66,42 +104,47 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
   const rafRef = useRef<number | null>(null)
   const prevLenRef = useRef(0)
 
+  // Session switch / connect: clear the transcript and rehydrate from the
+  // daemon so the thread resumes. Skips gracefully when read routes aren't
+  // available (older daemon / no readToken).
   useEffect(() => {
+    if (!client) return
     let cancelled = false
-    fetch(`/api/agent/${tokenId.toString()}/connection`, { credentials: 'include' })
-      .then(async r => {
-        const body = (await r.json().catch(() => ({}))) as {
-          relayUrl?: string
-          agentId?: string
-          error?: string
-        }
-        if (cancelled) return
-        if (r.ok && body.relayUrl && body.agentId) {
-          setConn({ phase: 'ready', conn: { relayUrl: body.relayUrl, agentId: body.agentId } })
-        } else if (r.status === 401) {
-          setConn({ phase: 'error', reason: 'You do not own this agent.' })
-        } else if (r.status === 503) {
-          setConn({
-            phase: 'error',
-            reason:
-              body.error === 'agent-not-web-enabled'
-                ? 'This agent does not have web chat enabled yet. Enable the webapp gateway on the daemon and map its routing slug.'
-                : 'The web gateway relay is not configured on this deployment.',
-          })
-        } else {
-          setConn({ phase: 'error', reason: body.error ?? `connection failed (${r.status})` })
-        }
-      })
-      .catch(() => !cancelled && setConn({ phase: 'error', reason: 'connection request failed' }))
+    // Abort any in-flight turn from the previous session so its late response
+    // can't land in this one (the shell also blocks switching while pending,
+    // so this is belt-and-suspenders).
+    abortRef.current?.abort()
+    setItems([])
+    setPending(false)
+    setApproval(null)
+    userScrolledUpRef.current = false
+    prevLenRef.current = 0
+    setShowJump(false)
+    ;(async () => {
+      try {
+        const turns = await client.getHistory(sessionId)
+        if (cancelled || turns.length === 0) return
+        const seeded = turns.map(t =>
+          t.role === 'user'
+            ? ({ kind: 'op', id: nextId(), text: t.content, instant: true } as ChatItem)
+            : ({ kind: 'assistant', id: nextId(), text: t.content, instant: true } as ChatItem),
+        )
+        // Only seed if the transcript is still empty — never clobber live
+        // tool rows / messages the SSE or a send added since mount.
+        setItems(prev => (prev.length === 0 ? seeded : prev))
+      } catch {
+        /* no history route / unauthorized — start empty */
+      }
+    })()
     return () => {
       cancelled = true
     }
-  }, [tokenId])
+  }, [client, sessionId])
 
-  const client = useMemo(
-    () => (conn.phase === 'ready' ? new RelayGatewayClient({ ...conn.conn, signRaw }) : null),
-    [conn, signRaw],
-  )
+  // Surface turn-in-flight state to the shell (session-switch lock).
+  useEffect(() => {
+    onPendingChange?.(pending)
+  }, [pending, onPendingChange])
 
   useEffect(() => {
     if (!client) return
@@ -152,7 +195,6 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
   }, [client])
 
   // ── Intent-aware scroll ──────────────────────────────────────────────
-  // Stick to bottom only while the operator hasn't scrolled up to re-read.
   const stick = useCallback(
     (smooth: boolean) => {
       if (userScrolledUpRef.current) return
@@ -178,7 +220,6 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
     setShowJump(!atBottom)
   }, [])
 
-  // Follow growing content (paced reveal, streamed tool rows, reflow) while stuck.
   useEffect(() => {
     const el = contentRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -187,7 +228,6 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
     return () => ro.disconnect()
   }, [stick])
 
-  // A brand-new operator message always pulls the view back to the bottom.
   useEffect(() => {
     const len = items.length
     const grew = len > prevLenRef.current
@@ -235,11 +275,19 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
       const ac = new AbortController()
       abortRef.current = ac
       try {
-        const res = await client.chat(message, { signal: ac.signal })
+        const res = await client.chat(message, { signal: ac.signal, sessionId })
         setItems(prev => [...prev, { kind: 'assistant', id: nextId(), text: res.response }])
       } catch (e) {
-        if ((e as Error).name === 'AbortError') {
+        const err = e as Error
+        if (err.name === 'AbortError') {
           setItems(prev => [...prev, { kind: 'note', id: nextId(), text: 'stopped' }])
+        } else if (/\b401\b/.test(err.message)) {
+          // Device token revoked/expired mid-session → re-prompt to authorize.
+          onWriteUnauthorized?.()
+          setItems(prev => [
+            ...prev,
+            { kind: 'error', id: nextId(), text: 'this device needs to be re-authorized', retry: message },
+          ])
         } else {
           setItems(prev => [
             ...prev,
@@ -251,7 +299,7 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
         setPending(false)
       }
     },
-    [client, pending, input],
+    [client, pending, input, sessionId, onWriteUnauthorized],
   )
 
   const stop = useCallback(() => abortRef.current?.abort(), [])
@@ -271,16 +319,10 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
     [client],
   )
 
-  if (conn.phase === 'loading')
+  if (connState.phase === 'loading')
     return <ChatNotice label="Chat · Connecting">Resolving the relay connection…</ChatNotice>
-  if (conn.phase === 'error')
-    return <ChatNotice label="Chat · Unavailable">{conn.reason}</ChatNotice>
-  if (siwe.status !== 'authenticated')
-    return (
-      <ChatNotice label="Chat · Locked">
-        Connect your operator wallet to chat with this agent.
-      </ChatNotice>
-    )
+  if (connState.phase === 'error')
+    return <ChatNotice label="Chat · Unavailable">{connState.reason}</ChatNotice>
 
   const empty = items.length === 0 && !pending
   const composer = (
@@ -292,38 +334,34 @@ export function ChatPanel({ tokenId }: { tokenId: bigint }) {
       pending={pending}
       blocked={!client}
       hasMessages={items.length > 0}
-      hint="signed with your wallet · /sync to anchor memory"
     />
   )
 
   return (
     <>
-      <div className="relative mx-auto flex h-[calc(100vh-240px)] min-h-[480px] w-full max-w-[720px] flex-col">
+      <div className={className}>
         {empty ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center pb-8">
-            <EmptyState
-              title="What should your agent do?"
-              sub="You're connected from this browser, anywhere. Every message is signed with your wallet and runs on the live agent."
-            />
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+            <EmptyState title="What should your agent do?" sub={emptySub} />
           </div>
         ) : (
           <div
             ref={scrollRef}
             onScroll={handleScroll}
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-8"
+            className="subtle-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pb-10"
           >
-            <div ref={contentRef}>
+            <div ref={contentRef} className={CENTER}>
               <Transcript items={items} pending={pending} onRetry={onRetry} />
             </div>
           </div>
         )}
-        {composer}
+        {composerOverride ?? <div className={CENTER}>{composer}</div>}
 
         <AnimatePresence>
           {showJump && !empty ? (
             <div
               className="pointer-events-none absolute inset-x-0 flex justify-center"
-              style={{ bottom: 92 }}
+              style={{ bottom: 108 }}
             >
               <div className="pointer-events-auto">
                 <ScrollToBottomPill
@@ -360,15 +398,15 @@ function ApprovalModal({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(var(--rgb-shadow-strong)/0.32)] p-4 sm:items-center"
+      transition={{ duration: 0.2, ease: EASE }}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(var(--rgb-shadow-strong)/0.5)] p-4 sm:items-center"
     >
       <motion.div
         initial={{ opacity: 0, y: 12, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 12, scale: 0.98 }}
         transition={{ duration: 0.28, ease: EASE }}
-        className="w-full max-w-[460px] rounded-xl border border-[var(--color-border)] bg-[var(--color-paper)] p-6 shadow-[0_50px_120px_-40px_rgba(16,15,9,0.5)]"
+        className="w-full max-w-[460px] rounded-2xl border border-[var(--color-border)] bg-[var(--color-paper)] p-6 shadow-[var(--shadow-doc)]"
       >
         <span className="kicker">Approval Needed</span>
         <p
@@ -400,21 +438,21 @@ function ApprovalModal({
           <button
             type="button"
             onClick={() => onRespond('allow')}
-            className="inline-flex items-center rounded-full bg-[var(--color-ink)] px-4 py-2 text-[13px] font-medium text-[var(--color-cream)] transition-transform hover:-translate-y-0.5 active:scale-[0.99]"
+            className="inline-flex items-center rounded-full bg-[var(--color-ink)] px-4 py-2 text-[13px] font-medium text-[var(--color-cream)] transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-strong)] active:scale-[0.99]"
           >
             Allow once
           </button>
           <button
             type="button"
             onClick={() => onRespond('allow-session')}
-            className="inline-flex items-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-cream)] px-4 py-2 text-[13px] font-medium text-[var(--color-ink)] transition-transform hover:-translate-y-0.5 active:scale-[0.99]"
+            className="inline-flex items-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-cream)] px-4 py-2 text-[13px] font-medium text-[var(--color-ink)] transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-strong)] active:scale-[0.99]"
           >
             Allow for session
           </button>
           <button
             type="button"
             onClick={() => onRespond('deny')}
-            className="inline-flex items-center rounded-full border border-[var(--color-border)] bg-[var(--color-cream)] px-4 py-2 text-[13px] font-medium text-[var(--color-ink-2)] transition hover:text-[var(--color-ink)]"
+            className="inline-flex items-center rounded-full border border-[var(--color-border)] bg-[var(--color-cream)] px-4 py-2 text-[13px] font-medium text-[var(--color-ink-2)] transition hover:text-[var(--color-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-strong)]"
           >
             Deny
           </button>

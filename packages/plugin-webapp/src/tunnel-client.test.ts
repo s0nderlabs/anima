@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { DaemonToRelay, RelayToDaemon } from './protocol'
+import { type DaemonToRelay, type RelayToDaemon, relayAgentToken } from './protocol'
 import { TunnelClient } from './tunnel-client'
+
+// Parity guard: the daemon's relayAgentToken copy MUST stay byte-identical to
+// the relay's canonical copy (packages/relay/src/protocol.ts), which pins the
+// SAME vector. A drift here = a daemon that can't link to the relay.
+describe('relayAgentToken parity (daemon copy)', () => {
+  test('matches the pinned cross-package vector', () => {
+    expect(relayAgentToken('vector-secret', 'vector-agent')).toBe(
+      '0451a196ae18bbfd089f84be5b311573febfc6dda7c106da068356b1c56a634c',
+    )
+  })
+})
 
 type AnyWs = { send: (s: string) => void }
 

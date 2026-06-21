@@ -16,9 +16,12 @@ import { useEffect, useRef, useState } from 'react'
 // Reveal a fresh burst at most every 80ms; never let a burst lag more than
 // 300ms behind (safety flush). Matches pragma's perceived "considered" pace.
 const IMMEDIATE_THRESHOLD_MS = 80
-const AUTO_FLUSH_INTERVAL_MS = 300
+const AUTO_FLUSH_INTERVAL_MS = 600
 // Characters revealed per burst — paces a long reply without feeling typed-out.
-const CHARS_PER_BURST = 18
+// Smaller bursts + a longer flush window keep the cadence even (closer to
+// Claude's token pace) instead of stair-stepping or dumping the tail on a slow
+// markdown re-parse.
+const CHARS_PER_BURST = 8
 
 export interface RevealState {
   /** The portion of `full` currently visible. */

@@ -287,7 +287,26 @@ async function main(): Promise<void> {
       log(`runtime-start-error: ${(err as Error).message}`)
     })
 
-  const server = createGatewayServer({ session: sess, logger: log, trustLocal: true })
+  // v0.27: by default a local daemon trusts its 0600 unix socket (trustLocal),
+  // so writes need no signature. An operator exposing this local agent through
+  // the public relay can opt into wallet-auth (ANIMA_GATEWAY_REQUIRE_AUTH=1):
+  // trustLocal flips off, so writes require either a device token (one grant)
+  // or a per-message sig, and reads honor ANIMA_WEBAPP_READ_SECRET — closing the
+  // slug-only-write gap for relay-exposed local agents.
+  const requireAuth = process.env.ANIMA_GATEWAY_REQUIRE_AUTH === '1'
+  const ttlRaw = process.env.ANIMA_WEBAPP_MAX_SESSION_TTL_MS
+  // Finite 30-day default (not "never") so an unbounded device bearer isn't
+  // mintable out of the box; override via ANIMA_WEBAPP_MAX_SESSION_TTL_MS.
+  const DEFAULT_MAX_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+  const maxSessionTtlMs =
+    ttlRaw && Number.isFinite(Number(ttlRaw)) ? Number(ttlRaw) : DEFAULT_MAX_SESSION_TTL_MS
+  const server = createGatewayServer({
+    session: sess,
+    logger: log,
+    trustLocal: !requireAuth,
+    maxSessionTtlMs,
+    readSecret: process.env.ANIMA_WEBAPP_READ_SECRET?.trim() || undefined,
+  })
 
   const socketPath = join(paths.dir, 'gateway.sock')
   // Clean stale socket from prior crash.

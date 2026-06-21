@@ -4,6 +4,7 @@ import { useSiwe } from '@/components/SiweContext'
 import { shortAddress } from '@/lib/format'
 import { useConnectModal } from '@rainbow-me/rainbowkit'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useAccount } from 'wagmi'
 
@@ -18,6 +19,11 @@ export function ConsoleNavbar() {
   const { isConnected, address } = useAccount()
   const siwe = useSiwe()
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  // The chat-first console shell (/console/<id>/chat) is full-bleed and carries
+  // its own minimal chrome (wordmark + operator pill in the rail), so the global
+  // console navbar is suppressed there.
+  const pathname = usePathname()
+  if (pathname && /^\/console\/[^/]+\/chat\/?$/.test(pathname)) return null
 
   let right: React.ReactNode
   if (siwe.status === 'loading') {
@@ -68,7 +74,7 @@ export function ConsoleNavbar() {
             className="font-wordmark text-[24px] leading-none tracking-[-0.02em] text-[var(--color-ink)]"
             aria-label="anima home"
           >
-            anima<span className="text-[var(--color-ink-3)]"> · console</span>
+            anima<span className="hidden text-[var(--color-ink-3)] sm:inline"> · console</span>
           </Link>
           <nav className="hidden items-center gap-7 md:flex">
             <Link
@@ -83,8 +89,42 @@ export function ConsoleNavbar() {
             >
               Docs
             </Link>
+            {siwe.status === 'authenticated' ? (
+              <Link
+                href="/console/chat"
+                aria-label="Chat (new feature)"
+                className="group inline-flex items-baseline gap-1 rounded-full bg-[color-mix(in_oklab,var(--color-ink)_7%,transparent)] py-1.5 pl-3.5 pr-2.5 text-[14px] font-medium tracking-[-0.005em] text-[var(--color-ink)] transition-colors duration-200 hover:bg-[color-mix(in_oklab,var(--color-ink)_10%,transparent)] hover:text-[var(--color-ink-2)]"
+              >
+                Chat
+                <span
+                  className="font-italic-serif relative -top-[6px] text-[10.5px] italic leading-none text-[var(--color-ink-3)] transition-colors duration-200 group-hover:text-[var(--color-ink-2)]"
+                  aria-hidden
+                >
+                  new
+                </span>
+              </Link>
+            ) : null}
           </nav>
-          <div className="flex items-center">{right}</div>
+          <div className="flex items-center gap-2 sm:gap-3">
+            {/* Mobile-only chat entry — the center nav (with the beside-Docs
+                Chat link) is hidden below md, so phones reach chat from here. */}
+            {siwe.status === 'authenticated' && siwe.address ? (
+              <Link
+                href="/console/chat"
+                aria-label="Chat (new feature)"
+                className="group inline-flex items-baseline gap-1 rounded-full bg-[color-mix(in_oklab,var(--color-ink)_7%,transparent)] py-1.5 pl-3 pr-2.5 text-[13px] font-medium tracking-[-0.005em] text-[var(--color-ink)] transition-colors active:bg-[color-mix(in_oklab,var(--color-ink)_10%,transparent)] md:hidden"
+              >
+                Chat
+                <span
+                  className="font-italic-serif relative -top-[5px] text-[10px] italic leading-none text-[var(--color-ink-3)]"
+                  aria-hidden
+                >
+                  new
+                </span>
+              </Link>
+            ) : null}
+            {right}
+          </div>
         </div>
       </header>
       {confirmDisconnect && siwe.address ? (

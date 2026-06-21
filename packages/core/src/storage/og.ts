@@ -33,6 +33,19 @@ const NODE_LIST_TIMEOUT_MS = 10_000
 const NODE_PROBE_TIMEOUT_MS = 5_000
 const SEGMENT_DOWNLOAD_TIMEOUT_MS = 30_000
 
+/**
+ * Upload deadline. The SDK's `Uploader.waitForLogEntry` is an unbounded
+ * `while (true)` poll that only exits on success: a reachable-but-stuck storage
+ * node (logSyncHeight stalled) answers `zgs_getFileInfo` with a fast `null`
+ * forever (it does not throw, so the SDK's own per-request axios timeout never
+ * arms), so the upload hangs indefinitely. This is the write-side twin of the
+ * download guard above; without it a single wedged mainnet node pins `anima
+ * init` (keystore upload), local `anima sync`, and the daemon POST /sync handler
+ * forever. Generous enough for a healthy finality wait, tight enough to bound a
+ * wedge.
+ */
+const SDK_UPLOAD_TIMEOUT_MS = 120_000
+
 export async function downloadBlobByRoot(
   network: AnimaNetwork,
   rootHash: string,
@@ -149,6 +162,10 @@ export async function downloadBlobViaDiscoveredNodes(
 export interface OGStorageOpts {
   network: AnimaNetwork
   privkeyHex: Hex
+  /** Wall-clock bound on a single putBlob (guards the SDK's unbounded
+   * waitForLogEntry). Defaults to {@link SDK_UPLOAD_TIMEOUT_MS}; overridable for
+   * tests. */
+  uploadTimeoutMs?: number
 }
 
 /**
@@ -176,15 +193,63 @@ export class OGStorage implements Storage {
   private readonly network: AnimaNetwork
   private readonly streamManifests: Map<string, Map<string, string>> = new Map()
   private readonly logTips: Map<string, string[]> = new Map()
+  private readonly uploadTimeoutMs: number
 
   constructor(opts: OGStorageOpts) {
     this.indexer = new Indexer(INDEXER_URL[opts.network])
     this.rpcUrl = NETWORK_RPC[opts.network]
     this.network = opts.network
     this.signer = new Wallet(opts.privkeyHex, new JsonRpcProvider(this.rpcUrl))
+    this.uploadTimeoutMs = opts.uploadTimeoutMs ?? SDK_UPLOAD_TIMEOUT_MS
   }
 
   async putBlob(bytes: Uint8Array): Promise<string> {
+    // Race the whole upload (both the indexer path and the discovered-nodes
+    // fallback) against a wall-clock deadline, the write-side analogue of the
+    // downloadBlobByRoot guard. The SDK's waitForLogEntry is an uncancellable
+    // `while (true)` poll that spins forever on a wedged node; racing a timeout
+    // converts the caller-visible hang into a thrown error. The timer is cleared
+    // in `finally` so the success path doesn't leak a pending timeout.
+    //
+    // Trade-offs this accepts (all strictly better than an unbounded foreground
+    // hang, but not free; the read-side guard has none of them):
+    //  - The SDK exposes no AbortSignal, so a timed-out upload is ABANDONED, not
+    //    cancelled: the detached loop keeps polling ~1/s until the node recovers
+    //    or the process exits. On a persistently-wedged node, callers that retry
+    //    (keystore-blob 3x, per-turn sync) can leave several such loops alive.
+    //  - The SDK submits the on-chain storage tx BEFORE the wait that hangs, so a
+    //    timeout abandons an in-flight, gas-spending tx; a caller retry may
+    //    re-submit (the discovered-nodes path passes skipIfFinalized:false, so it
+    //    won't dedupe). Bounded, rare (true wedge only), and far better than a
+    //    permanent hang. Tunable via uploadTimeoutMs.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const inner = this.putBlobInner(bytes)
+    // Must stay synchronous and pre-race: swallows a late rejection from the
+    // abandoned upload so it can't surface as an unhandledRejection (which would
+    // crash the long-lived daemon). The race still observes a rejection that
+    // lands first, so real errors propagate normally.
+    inner.catch(() => {})
+    try {
+      return await Promise.race([
+        inner,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `0G Storage upload timed out after ${Math.max(1, Math.round(this.uploadTimeoutMs / 1000))}s. A storage node is likely stuck syncing; retry when the network recovers.`,
+                ),
+              ),
+            this.uploadTimeoutMs,
+          )
+        }),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  private async putBlobInner(bytes: Uint8Array): Promise<string> {
     const memData = new MemData(bytes)
     // First try the canonical SDK path (uses indexer's `trusted` node set).
     try {
@@ -212,16 +277,29 @@ export class OGStorage implements Storage {
   }
 
   private async uploadViaDiscoveredNodes(bytes: Uint8Array): Promise<string> {
-    const resp = await fetch(this.indexerUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'indexer_getShardedNodes',
-        params: [],
-        id: 1,
-      }),
-    })
+    let resp: Response
+    try {
+      resp = await fetch(this.indexerUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'indexer_getShardedNodes',
+          params: [],
+          id: 1,
+        }),
+        // Bound the node-list fetch like its download sibling
+        // (downloadBlobViaDiscoveredNodes). The outer putBlob deadline also
+        // covers it; this surfaces a hung indexer as a clear error sooner.
+        signal: AbortSignal.timeout(NODE_LIST_TIMEOUT_MS),
+      })
+    } catch (e) {
+      // Translate the raw AbortError/network DOMException into a clear cause so
+      // it isn't misread as a wedge or swallowed by the gas-balance translation.
+      throw new Error(
+        `0G indexer node-list fetch failed or timed out after ${NODE_LIST_TIMEOUT_MS / 1000}s: ${(e as Error)?.message ?? String(e)}`,
+      )
+    }
     if (!resp.ok) throw new Error(`indexer_getShardedNodes HTTP ${resp.status}`)
     const json = (await resp.json()) as {
       result?: { trusted?: NodeInfo[] | null; discovered?: NodeInfo[] | null }

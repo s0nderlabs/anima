@@ -7,6 +7,18 @@
  * exactly like plugin-telegram — no dependency on the self-hosted relay infra.
  */
 
+import { createHmac } from 'node:crypto'
+
+/**
+ * v0.26 per-agent link credential — MUST stay byte-identical to the relay copy
+ * (`packages/relay/src/protocol.ts`). The daemon presents this on WS connect so
+ * the relay can bind the credential to the agentId (an HMAC over the agentId)
+ * rather than trusting a shared token that authorizes any agentId.
+ */
+export function relayAgentToken(secret: string, agentId: string): string {
+  return createHmac('sha256', secret).update(`anima-relay:${agentId}`).digest('hex')
+}
+
 export type RelayToDaemon =
   | {
       t: 'req'

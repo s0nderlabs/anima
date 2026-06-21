@@ -606,12 +606,17 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     const waSecret = opts.secrets?.webapp
     const relayUrl = waSecret?.relayUrl ?? process.env.ANIMA_WEBAPP_RELAY_URL
     const relayToken = waSecret?.relayToken ?? process.env.ANIMA_WEBAPP_RELAY_TOKEN
+    // v0.26: per-agent HMAC link secret (preferred over the shared relayToken).
+    const relaySecret = waSecret?.relaySecret ?? process.env.ANIMA_WEBAPP_RELAY_SECRET
     const relaySlug = waSecret?.agentId ?? process.env.ANIMA_WEBAPP_AGENT_ID
-    if (pluginNames.includes('webapp') && relayUrl && relayToken && relaySlug) {
+    // Either a per-agent relaySecret OR the legacy shared relayToken authorizes
+    // the link; require at least one so we never connect with an empty credential.
+    if (pluginNames.includes('webapp') && relayUrl && relaySlug && (relayToken || relaySecret)) {
       const localPort = Number.parseInt(process.env.HARNESS_PORT ?? '8080', 10)
       webapp = {
         relayUrl,
-        relayToken,
+        relayToken: relayToken ?? '',
+        relaySecret,
         agentId: relaySlug,
         localEndpoint: `http://127.0.0.1:${localPort}`,
         debug: process.env.ANIMA_WEBAPP_DEBUG === '1',

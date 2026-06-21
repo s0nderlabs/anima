@@ -8,11 +8,22 @@
  */
 
 import type { DaemonToRelay, RelayToDaemon } from './protocol'
+import { relayAgentToken } from './protocol'
 
 export interface TunnelClientOpts {
   /** Relay daemon-link WS endpoint, e.g. `wss://relay/link`. */
   relayUrl: string
+  /**
+   * Legacy shared link token. Used verbatim when `relaySecret` is absent.
+   * Prefer `relaySecret` (per-agent HMAC) for any public relay.
+   */
   relayToken: string
+  /**
+   * v0.26 per-agent link secret. When set, the daemon presents
+   * `relayAgentToken(relaySecret, agentId)` instead of the raw token, so the
+   * relay can bind the credential to this agentId (anti-squatting).
+   */
+  relaySecret?: string
   agentId: string
   /** Local gateway base URL to forward to, e.g. `http://127.0.0.1:8080`. */
   localEndpoint: string
@@ -59,7 +70,13 @@ export class TunnelClient {
     if (this.#closed) return
     const WS = this.#opts.WebSocketImpl ?? globalThis.WebSocket
     const sep = this.#opts.relayUrl.includes('?') ? '&' : '?'
-    const url = `${this.#opts.relayUrl}${sep}agentId=${encodeURIComponent(this.#opts.agentId)}&token=${encodeURIComponent(this.#opts.relayToken)}`
+    // v0.26: present a per-agent HMAC token when a relaySecret is configured so
+    // the relay binds the credential to this agentId; fall back to the legacy
+    // shared token otherwise.
+    const linkToken = this.#opts.relaySecret
+      ? relayAgentToken(this.#opts.relaySecret, this.#opts.agentId)
+      : this.#opts.relayToken
+    const url = `${this.#opts.relayUrl}${sep}agentId=${encodeURIComponent(this.#opts.agentId)}&token=${encodeURIComponent(linkToken)}`
     let ws: WebSocket
     try {
       ws = new WS(url)

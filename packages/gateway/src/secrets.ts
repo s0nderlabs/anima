@@ -26,6 +26,14 @@ export const WebappSecretsSchema = z.object({
   relayUrl: z.string().min(1),
   relayToken: z.string().min(1),
   agentId: z.string().min(1),
+  /**
+   * v0.26 per-agent relay link secret. When present, the daemon presents an
+   * HMAC of the agentId on connect (anti-squatting) instead of the raw token.
+   * (SSE read-auth uses a separate ANIMA_WEBAPP_READ_SECRET env consumed by the
+   * gateway server at boot, not this envelope, since the server is constructed
+   * before provision.)
+   */
+  relaySecret: z.string().min(1).optional(),
 })
 
 export const GatewaySecretsSchema = z.object({

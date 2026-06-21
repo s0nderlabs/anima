@@ -13,15 +13,20 @@
  * agentId and pipes bytes. Per-request auth is the daemon's own EIP-191 check
  * at the far end (see protocol.ts).
  *
- * SECURITY (full-refinement TODO, tracked in v2-webapp-gateway-audit-jun13):
- * `verifyToken` does NOT yet bind the token to the agentId — the default accepts
- * any non-empty token and the production path uses one shared RELAY_TOKEN, so
- * possession of the token authorizes registering under ANY agentId, and
- * registration is last-wins (supersede). Before this relay faces the public
- * internet, bind the credential per-agent (daemon sends HMAC(agentId, secret);
- * relay verifies) and scope `pending` per-agent + verify frame ownership in
- * onDaemonFrame. The path allowlist (isAllowedGatewayPath) already narrows the
- * exposed surface in the interim.
+ * SECURITY (v0.26 hardening):
+ *  - Per-agent link credential: production `bin/relay.ts` verifies an HMAC token
+ *    BOUND to the agentId (`relayAgentToken(secret, agentId)`), so one agent's
+ *    token can no longer register under a different agentId (the old shared
+ *    RELAY_TOKEN authorized ANY agentId, last-wins). Deny-by-default unless a
+ *    secret (or ANIMA_RELAY_DEV=1) is set. The library default below stays
+ *    dev-permissive and is used only by tests + explicit dev mode.
+ *  - Frame ownership: `onDaemonFrame` rejects any res/sse frame whose reqId is
+ *    owned by a DIFFERENT agentId than the sending socket, blocking cross-agent
+ *    response injection.
+ *  - Read-auth (SSE/sessions/history) is enforced at the DAEMON (server.ts
+ *    `readSecret`), not here — the relay stays a dumb pipe.
+ *  - The path allowlist (`isAllowedGatewayPath`) narrows the exposed surface
+ *    (no /admin/*).
  */
 
 import type { DaemonToRelay, RelayToDaemon } from './protocol'
@@ -83,6 +88,11 @@ export interface RelayOptions {
   corsOrigin?: string
   logger?: (line: string) => void
   requestTimeoutMs?: number
+  /** Bun.serve idleTimeout (seconds) for the browser-facing HTTP server.
+   * Default 120. Tunneled requests override this to 0 per-request (the relay's
+   * own requestTimeoutMs is the real bound); configurable only so tests can
+   * drive the override path fast. */
+  idleTimeout?: number
 }
 
 export interface RelayHandle {
@@ -100,6 +110,7 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
   const log = opts.logger ?? (() => {})
   const corsOrigin = opts.corsOrigin ?? '*'
   const requestTimeoutMs = opts.requestTimeoutMs ?? RELAY_REQUEST_TIMEOUT_MS
+  const httpIdleTimeout = opts.idleTimeout ?? 120
   // SSE head should arrive immediately; cap it short (but never longer than the
   // request timeout, so a test passing a tiny requestTimeoutMs still wins).
   const sseHeadTimeoutMs = Math.min(RELAY_SSE_HEAD_TIMEOUT_MS, requestTimeoutMs)
@@ -174,9 +185,19 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
     agentId: string,
     gatewayPath: string,
     req: Request,
+    srv: Server,
   ): Promise<Response> {
     const ws = agents.get(agentId)
     if (!ws) return json(502, { error: 'agent-offline', agentId })
+
+    // Disable Bun's per-connection idleTimeout for this TUNNELED request. The
+    // non-SSE /chat path buffers the whole response and writes ZERO bytes to the
+    // browser until the daemon's `res` frame arrives, so without this Bun would
+    // reset the browser at idleTimeout (120s) — below the 5-min approval TTL and
+    // the relay's own requestTimeoutMs, which stays the real bound. 0 = no idle
+    // cap (a positive idleTimeout is clamped to 255s by Bun, still under 300s).
+    // SSE is independently kept alive by its chunks + the daemon's 15s heartbeat.
+    srv.timeout(req, 0)
 
     const reqId = newReqId()
     const headers = pickForwardHeaders(req)
@@ -299,12 +320,26 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
 
   // --- daemon-frame dispatch ---------------------------------------------
 
-  function onDaemonFrame(raw: string): void {
+  function onDaemonFrame(raw: string, senderAgentId: string): void {
     let frame: DaemonToRelay
     try {
       frame = JSON.parse(raw) as DaemonToRelay
     } catch {
       return
+    }
+    // SECURITY (v0.26): a daemon may only settle requests it owns. Without this
+    // a daemon registered as agent-B could send a res/sse frame carrying
+    // agent-A's reqId and inject an attacker-controlled response into A's
+    // browser. Every reqId-bearing frame is checked against the pending
+    // entry's owning agentId before it is allowed to resolve.
+    if ('reqId' in frame && frame.reqId) {
+      const owner = pending.get(frame.reqId)
+      if (owner && owner.agentId !== senderAgentId) {
+        log(
+          `[relay] SECURITY dropped cross-agent frame t=${frame.t} reqId=${frame.reqId} sender=${senderAgentId} owner=${owner.agentId}`,
+        )
+        return
+      }
     }
     switch (frame.t) {
       case 'hello':
@@ -391,7 +426,7 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
   const server: Server = Bun.serve<WsData>({
     port: opts.port ?? 0,
     hostname: opts.hostname ?? '0.0.0.0',
-    idleTimeout: 120,
+    idleTimeout: httpIdleTimeout,
     async fetch(req, srv) {
       const url = new URL(req.url)
       const path = url.pathname
@@ -433,7 +468,7 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
           return json(404, { error: 'route-not-exposed', path: tail })
         }
         const gatewayPath = tail + (url.search ?? '')
-        return handleBrowserRequest(agentId, gatewayPath, req)
+        return handleBrowserRequest(agentId, gatewayPath, req, srv)
       }
 
       return json(404, { error: 'not-found', path })
@@ -454,8 +489,8 @@ export function startRelay(opts: RelayOptions = {}): RelayHandle {
         agents.set(agentId, ws)
         log(`[relay] agent linked: ${agentId} (total=${agents.size})`)
       },
-      message(_ws, message) {
-        onDaemonFrame(typeof message === 'string' ? message : message.toString())
+      message(ws, message) {
+        onDaemonFrame(typeof message === 'string' ? message : message.toString(), ws.data.agentId)
       },
       close(ws) {
         const { agentId } = ws.data

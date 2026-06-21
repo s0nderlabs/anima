@@ -7,11 +7,18 @@
 // the operator's EIP-191 signature at the daemon, and SSE reads are gated by
 // the secrecy of this slug (never the public tokenId).
 
+import { mintReadToken } from '@/lib/gateway/read-token'
 import { authorizeAgent } from '@/lib/siwe/authorize'
 import type { NextRequest } from 'next/server'
 import { resolveSlug } from './slug'
 
 export const runtime = 'nodejs'
+
+// v0.26 SSE read-auth. The read token is minted here ONLY for the verified owner
+// (after the ownerOf gate), so a leaked slug alone can no longer tail an agent's
+// event stream. Omitted entirely when ANIMA_WEBAPP_READ_SECRET is unset → the
+// daemon falls back to slug-secrecy (zero regression). The mint stays
+// byte-identical to the gateway via the shared read-token module.
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ tokenId: string }> }) {
   const { tokenId: raw } = await ctx.params
@@ -35,9 +42,13 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ tokenId: s
     return Response.json({ error: 'agent-not-web-enabled' }, { status: 503 })
   }
 
+  const readSecret = process.env.ANIMA_WEBAPP_READ_SECRET?.trim()
+  const readToken = readSecret ? mintReadToken(readSecret) : undefined
+
   return Response.json({
     relayUrl: relayUrl.replace(/\/$/, ''),
     agentId: slug,
     operator: auth.operator,
+    ...(readToken ? { readToken } : {}),
   })
 }
