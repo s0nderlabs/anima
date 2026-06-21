@@ -1,5 +1,6 @@
 import type { Address, Hex } from 'viem'
 import type { EventHub } from './events'
+import type { WebSessionStore } from './web-session-store'
 
 /**
  * Anima runtime config carried in the /bootstrap/provision payload. Subset of
@@ -85,6 +86,29 @@ export interface ChatTurnInput {
   signature: Hex
   /** For replay defense: address that the harness verifies sig against. Always operatorAddress. */
   operatorAddress: Address
+  /**
+   * v0.26: brain history partition for this turn. ROUTING-ONLY — it is NOT part
+   * of the signed `chatMessageHash` (see gateway/src/auth.ts + the EIP-191
+   * parity gate), so adding it never breaks signature parity or the TUI. The
+   * web console passes `web:<sessionId>` to isolate per-session threads;
+   * absent (TUI / web-without-session) defaults to `tui:stdin`, byte-identical
+   * to pre-v0.26 behavior.
+   */
+  channelKey?: string
+}
+
+/**
+ * v0.26: metadata for one web conversation SESSION (a distinct brain history
+ * partition keyed `web:<id>`). Derived on-demand from the brain's channels +
+ * persisted JSONL — no separate session store. `title` is the first user
+ * message truncated; `updatedAt` is the channel JSONL mtime (epoch ms) when
+ * known.
+ */
+export interface WebSessionMeta {
+  id: string
+  title: string
+  messageCount: number
+  updatedAt?: number
 }
 
 export interface ChatTurnResult {
@@ -147,6 +171,24 @@ export interface RuntimeAdapter {
    * yet wired its PermissionService (e.g. pre-Ready).
    */
   permissionMode?(): 'off' | 'prompt' | 'strict' | undefined
+  /**
+   * v0.26: list the web conversation sessions for this agent (channels keyed
+   * `web:<id>` with non-empty history). Backs `GET /sessions`. Returns [] when
+   * unsupported (e.g. stub) or none exist.
+   */
+  listWebSessions?(): WebSessionMeta[]
+  /**
+   * v0.26: rehydrate one session's transcript (user/assistant turns) so the
+   * console can resume a thread across reloads. Backs `GET /history?sessionId`.
+   */
+  getSessionHistory?(sessionId: string): Array<{ role: 'user' | 'assistant'; content: string }>
+  /**
+   * v0.27: the device-session store (web write tokens) for this agent. Lives in
+   * the runtime's agent dir, so it's only available once the runtime has
+   * resolved its agentId at start. Backs the daemon's grant/verify/revoke of
+   * "sign once, then chat" device tokens. Returns null when unavailable.
+   */
+  webSessionStore?(): WebSessionStore | null
   /**
    * v0.23.0: snapshot of every IntelligentData slot's high-level status so
    * `/healthz` can show whether profile/identity/persona/MEMORY are anchored,

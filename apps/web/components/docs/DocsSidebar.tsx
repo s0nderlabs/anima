@@ -1,8 +1,8 @@
 'use client'
 
+import type { NavGroup } from '@/lib/docs'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import type { NavGroup } from '@/lib/docs'
 
 interface Props {
   groups: NavGroup[]
@@ -17,7 +17,7 @@ export function DocsSidebar({ groups }: Props) {
     <nav aria-label="Docs navigation" className="flex flex-col gap-7">
       <Link
         href="/docs"
-        className={`font-mono text-[11px] uppercase tracking-[0.22em] transition ${
+        className={`font-mono text-[11px] tracking-[0.04em] transition ${
           pathname === '/docs'
             ? 'text-[var(--color-ink)]'
             : 'text-[var(--color-ink-3)] hover:text-[var(--color-ink)]'
@@ -27,7 +27,7 @@ export function DocsSidebar({ groups }: Props) {
       </Link>
       {groups.map(group => (
         <div key={group.name} className="flex flex-col gap-3">
-          <div className="font-mono text-[10.5px] uppercase tracking-[0.24em] text-[var(--color-ink-3)]">
+          <div className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
             {group.name}
           </div>
           <ul className="flex flex-col gap-0.5">

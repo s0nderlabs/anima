@@ -1,10 +1,10 @@
 'use client'
 
+import { CONTRACTS, addressUrl, truncate, txUrl } from '@/lib/chainscan'
+import { SAMPLE_A2A_MESSAGE } from '@/lib/snapshot'
 import { motion } from 'framer-motion'
 import { useEffect, useState } from 'react'
 import { LayerHeader } from './V2Identity'
-import { CONTRACTS, addressUrl, txUrl, truncate } from '@/lib/chainscan'
-import { SAMPLE_A2A_MESSAGE } from '@/lib/snapshot'
 
 const stages = [
   { id: 'idle' },
@@ -125,8 +125,8 @@ function AgentCard({
       transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
       className="relative rounded-[12px] border border-[var(--color-border)] bg-[var(--color-paper)] p-5 shadow-[0_24px_60px_-44px_rgba(50,35,18,0.4)] sm:col-span-4"
     >
-      <div className="font-mono mb-1 flex items-center justify-between text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
-        <span>{side === 'left' ? 'sender' : 'receiver'}</span>
+      <div className="font-mono mb-1 flex items-center justify-between text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+        <span>{side === 'left' ? 'Sender' : 'Receiver'}</span>
         <span className="inline-flex items-center gap-1 text-[var(--color-ink-2)]">
           <span className="block h-1.5 w-1.5 rounded-full bg-[var(--color-ink)]" /> online
         </span>
@@ -135,8 +135,8 @@ function AgentCard({
         {label}
       </div>
       <div className="space-y-1 text-[11.5px]">
-        <Row label="pubkey" value={pubkey} />
-        <Row label="last seen" value="just now" />
+        <Row label="Pubkey" value={pubkey} />
+        <Row label="Last Seen" value="just now" />
       </div>
     </motion.div>
   )
@@ -199,7 +199,7 @@ function ContractAnchor({ stage }: { stage: StageId }) {
       initial={false}
       animate={{ opacity: visible ? 1 : 0, y: visible ? 0 : 6 }}
       transition={{ duration: 0.45 }}
-      className="font-mono absolute -top-3 left-1/2 -translate-x-1/2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-[var(--color-ink-2)] shadow-[0_4px_10px_-4px_rgba(26,20,16,0.16)]"
+      className="font-mono absolute -top-3 left-1/2 -translate-x-1/2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1 text-[10px] tracking-[0.04em] text-[var(--color-ink-2)] shadow-[0_4px_10px_-4px_rgba(26,20,16,0.16)]"
     >
       AnimaInbox · tx 0xddc7…8bf
     </motion.div>
@@ -223,7 +223,7 @@ function MessageView({ stage }: { stage: StageId }) {
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="font-mono flex items-baseline justify-between gap-3 text-[11.5px]">
-      <span className="text-[var(--color-ink-3)] uppercase tracking-[0.16em]">{label}</span>
+      <span className="text-[var(--color-ink-3)] tracking-[0.04em]">{label}</span>
       <span className="text-[var(--color-ink)]">{value}</span>
     </div>
   )

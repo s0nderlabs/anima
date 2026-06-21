@@ -72,6 +72,7 @@ import {
   parseBypassCommand,
   stripTelegramChannelEnvelope,
 } from '@s0nderlabs/anima-plugin-telegram'
+import type { WebappRuntimeContext } from '@s0nderlabs/anima-plugin-webapp'
 import type { Address, Hex } from 'viem'
 import type { ApprovalRelay } from './approval-relay'
 import type { EventHub } from './events'
@@ -169,7 +170,12 @@ export interface BuiltRuntime {
   ) => { ok: true; userId: string; userName: string } | { ok: false; reason: string }
 }
 
-const PERMISSION_MODE_MAP: Record<NonNullable<RuntimeConfig['permissions']>, PermissionMode> = {
+// Exported for the harness-drive integration test (test/integration/harness-drive):
+// the test wires the real permission gate exactly as buildAnimaRuntime does.
+export const PERMISSION_MODE_MAP: Record<
+  NonNullable<RuntimeConfig['permissions']>,
+  PermissionMode
+> = {
   off: 'off',
   prompt: 'prompt',
   strict: 'strict',
@@ -187,7 +193,12 @@ export function resolveAgentName(subname: string | null | undefined, agentId: st
   return trimmed.length > 0 ? trimmed : `agent-${agentId.slice(0, 8)}`
 }
 
-function describePermissionCheck(call: { name: string; args: unknown }): PermissionRequest | null {
+// Exported for the harness-drive integration test: this maps a tool call to the
+// PermissionRequest the gate evaluates, the real decision logic under test.
+export function describePermissionCheck(call: {
+  name: string
+  args: unknown
+}): PermissionRequest | null {
   const a = (call.args ?? {}) as Record<string, unknown>
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
   const optStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
@@ -447,7 +458,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
 
   // 4. Plugin filter + side-band ctxs (comms + onchain + telegram)
   const pluginNames = (config.plugins ?? ['system', 'comms', 'onchain']).filter(
-    p => p === 'system' || p === 'comms' || p === 'onchain' || p === 'telegram',
+    p => p === 'system' || p === 'comms' || p === 'onchain' || p === 'telegram' || p === 'webapp',
   )
 
   const inboundQueue: DeliveredMessage[] = []
@@ -594,6 +605,35 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     }
   }
 
+  // Web-app gateway side-band. Unlike telegram, the webapp plugin is a dumb
+  // reverse-tunnel: it forwards browser HTTP/SSE straight to THIS daemon's own
+  // gateway server (127.0.0.1:HARNESS_PORT, trustLocal=false → sigs enforced),
+  // so there is no dispatcher / approval bridge to wire — web chat reuses the
+  // existing /chat + ApprovalRelay paths. Config comes from the webapp secrets
+  // envelope, with an env fallback for local/dev runs.
+  let webapp: WebappRuntimeContext | undefined
+  {
+    const waSecret = opts.secrets?.webapp
+    const relayUrl = waSecret?.relayUrl ?? process.env.ANIMA_WEBAPP_RELAY_URL
+    const relayToken = waSecret?.relayToken ?? process.env.ANIMA_WEBAPP_RELAY_TOKEN
+    // v0.26: per-agent HMAC link secret (preferred over the shared relayToken).
+    const relaySecret = waSecret?.relaySecret ?? process.env.ANIMA_WEBAPP_RELAY_SECRET
+    const relaySlug = waSecret?.agentId ?? process.env.ANIMA_WEBAPP_AGENT_ID
+    // Either a per-agent relaySecret OR the legacy shared relayToken authorizes
+    // the link; require at least one so we never connect with an empty credential.
+    if (pluginNames.includes('webapp') && relayUrl && relaySlug && (relayToken || relaySecret)) {
+      const localPort = Number.parseInt(process.env.HARNESS_PORT ?? '8080', 10)
+      webapp = {
+        relayUrl,
+        relayToken: relayToken ?? '',
+        relaySecret,
+        agentId: relaySlug,
+        localEndpoint: `http://127.0.0.1:${localPort}`,
+        debug: process.env.ANIMA_WEBAPP_DEBUG === '1',
+      }
+    }
+  }
+
   const collectedListeners: Listener[] = []
   const skillsDisabled = { current: [] as string[] }
 
@@ -655,6 +695,7 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
     comms,
     onchain,
     telegram,
+    webapp,
     delegateFactory,
     resolve: async name => {
       switch (name) {
@@ -666,6 +707,8 @@ export async function buildAnimaRuntime(opts: BuildRuntimeOpts): Promise<BuiltRu
           return await import('@s0nderlabs/anima-plugin-onchain')
         case 'telegram':
           return await import('@s0nderlabs/anima-plugin-telegram')
+        case 'webapp':
+          return await import('@s0nderlabs/anima-plugin-webapp')
         default:
           throw new Error(`unknown first-party plugin: ${name}`)
       }

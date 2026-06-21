@@ -26,7 +26,6 @@ export class ApprovalRelay {
   #pending = new Map<string, PendingApproval>()
   #events: EventHub
   #ttlMs: number
-  #idSeq = 0
   #sweepTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(events: EventHub, opts: { ttlMs?: number; sweepIntervalMs?: number } = {}) {
@@ -39,8 +38,10 @@ export class ApprovalRelay {
 
   /** Create a pending approval, broadcast event, return a promise resolved by /approval/:id/respond. */
   request(payload: ApprovalRequestPayload): { id: string; promise: Promise<ApprovalDecision> } {
-    this.#idSeq += 1
-    const id = `apv-${Date.now()}-${this.#idSeq}`
+    // v0.26: unguessable approval ids. The id is visible in the (slug-gated)
+    // event stream and echoed back in the signed approval response; a
+    // predictable `apv-<ts>-<seq>` was brute-forceable, so use 128-bit entropy.
+    const id = `apv-${crypto.randomUUID()}`
     const createdAt = Date.now()
     const expiresAt = createdAt + this.#ttlMs
 

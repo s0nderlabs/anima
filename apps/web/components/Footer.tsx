@@ -1,6 +1,6 @@
-import Link from 'next/link'
-import { CONTRACTS, addressUrl, truncate } from '@/lib/chainscan'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { CONTRACTS, addressUrl, truncate } from '@/lib/chainscan'
+import Link from 'next/link'
 
 const PROJECT_LINKS = [
   { label: 'GitHub', href: 'https://github.com/s0nderlabs/anima', external: true },
@@ -39,7 +39,7 @@ export function Footer() {
             </p>
           </div>
 
-          <FooterColumn label="PROJECT">
+          <FooterColumn label="Project">
             {PROJECT_LINKS.map(link => (
               <FooterRow key={link.label} href={link.href} external={link.external}>
                 {link.label} <span aria-hidden>↗</span>
@@ -47,7 +47,7 @@ export function Footer() {
             ))}
           </FooterColumn>
 
-          <FooterColumn label="VERIFY ON CHAIN" className="md:col-span-3">
+          <FooterColumn label="Verify on Chain" className="md:col-span-3">
             {ON_CHAIN.map(item => (
               <a
                 key={item.name}
@@ -58,7 +58,9 @@ export function Footer() {
               >
                 <div className="flex items-baseline justify-between gap-3 text-[14px] text-[var(--color-ink)] transition group-hover:text-[var(--color-ink-2)]">
                   <span>{item.name}</span>
-                  <span aria-hidden className="opacity-50 group-hover:opacity-100">↗</span>
+                  <span aria-hidden className="opacity-50 group-hover:opacity-100">
+                    ↗
+                  </span>
                 </div>
                 <div className="font-mono text-[11.5px] tracking-tight text-[var(--color-ink-3)] transition group-hover:text-[var(--color-ink-2)]">
                   {truncate(item.address, 7, 5)}
@@ -67,7 +69,7 @@ export function Footer() {
             ))}
           </FooterColumn>
 
-          <FooterColumn label="COMMUNITY">
+          <FooterColumn label="Community">
             {COMMUNITY_LINKS.map(link => (
               <FooterRow key={link.label} href={link.href} external={link.external}>
                 {link.label} <span aria-hidden>↗</span>
@@ -98,7 +100,7 @@ function FooterColumn({
 }) {
   return (
     <div className={`md:col-span-2 ${className}`}>
-      <div className="font-mono mb-4 text-[11px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+      <div className="font-mono mb-4 text-[11px] tracking-[0.04em] text-[var(--color-ink-3)]">
         {label}
       </div>
       <div className="flex flex-col gap-1.5">{children}</div>

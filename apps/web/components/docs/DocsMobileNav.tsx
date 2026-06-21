@@ -20,8 +20,8 @@ export function DocsMobileNav({ groups, activeSlug, activeTitle, activeGroup }: 
         className="flex cursor-pointer list-none items-center justify-between rounded-md border border-[var(--color-border)] bg-[var(--color-paper)] px-4 py-3 text-[13px] text-[var(--color-ink)] [&::-webkit-details-marker]:hidden"
       >
         <span className="flex flex-col gap-0.5">
-          <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
-            {activeGroup ?? 'DOCS'}
+          <span className="font-mono text-[10px] tracking-[0.04em] text-[var(--color-ink-3)]">
+            {activeGroup ?? 'Docs'}
           </span>
           <span className="font-body text-[15px] text-[var(--color-ink)]">
             {activeTitle ?? 'Documentation'}
@@ -59,7 +59,7 @@ export function DocsMobileNav({ groups, activeSlug, activeTitle, activeGroup }: 
           </Link>
           {groups.map(group => (
             <div key={group.name} className="flex flex-col gap-2">
-              <div className="font-mono text-[10.5px] uppercase tracking-[0.24em] text-[var(--color-ink-3)]">
+              <div className="font-mono text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
                 {group.name}
               </div>
               <ul className="flex flex-col gap-0.5">

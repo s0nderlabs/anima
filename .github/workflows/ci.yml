@@ -9,24 +9,80 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Four legible, parallel jobs. Each is individually requireable as a branch-
+# protection check (gate PRs before merge). Together they close the gaps the
+# old single `check` job left open: forge ran ONLY at tag-publish time, apps/web
+# was never built/typechecked/tested anywhere, and the cross-surface integration
+# seam (relay+tunnel+gateway, EIP-191 parity, SSE format, dispatch/approval
+# floors) had no automated coverage. None of these require live 0G or funds.
 jobs:
-  check:
+  # Lint + typecheck + the full unit suite (packages/*/src). The day-to-day gate.
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
       - name: Install deps
         run: bun install --frozen-lockfile
-
       - name: Lint
         run: bun run lint
-
       - name: Typecheck
         run: bun run typecheck
-
-      - name: Test
+      - name: Unit tests
         run: bun run test
+
+  # Solidity contract tests. Moved from tag-time (release.yml) to PR-time so a
+  # contract regression blocks the PR instead of aborting a release mid-publish.
+  # contracts/lib is gitignored, so the pinned deps are fetched fresh, matching
+  # what release.yml does.
+  forge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Install Forge libs
+        run: |
+          mkdir -p contracts/lib
+          git clone --depth 1 --branch v1.16.0 \
+            https://github.com/foundry-rs/forge-std contracts/lib/forge-std
+          git clone --depth 1 --branch v5.6.1 \
+            https://github.com/OpenZeppelin/openzeppelin-contracts contracts/lib/openzeppelin-contracts
+      - name: Forge tests
+        run: forge test
+
+  # The web-app gateway surface (apps/web). Previously ungated everywhere: not
+  # typechecked (root tsc -b skips it), not built, not tested. A `next build`
+  # failure, a route-export violation, or a broken auth route now blocks the PR.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Web typecheck
+        run: bun run web:typecheck
+      - name: Web unit tests (SIWE auth, ownerOf gate, slug binding, SSE parser)
+        run: bun test ./apps/web
+      - name: Web build (next build — catches route-export + build-time type errors)
+        run: bun run web:build
+
+  # Committed cross-package integration + contract tests (test/integration).
+  # Wires the REAL relay + tunnel + gateway + EIP-191 verification with a stub
+  # brain (no 0G); plus EIP-191 web<->gateway digest parity, the SSE wire-format
+  # golden, and the dispatch/permission/approval/hard-floor harness drive.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install deps
+        run: bun install --frozen-lockfile
+      - name: Integration tests
+        run: bun run test:integration

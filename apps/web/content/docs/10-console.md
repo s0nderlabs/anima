@@ -1,7 +1,7 @@
 ---
 slug: console
 title: Console
-description: A browser-side operator dashboard. SIWE, keystore unlock, encrypted memory browsing.
+description: A browser-side operator dashboard plus the web-app gateway. SIWE, keystore unlock, encrypted memory browsing, and live web chat with your agent.
 group: Operate
 order: 10
 kicker: 'DOCS · OPERATE'
@@ -9,9 +9,9 @@ voice_word: browser
 source: 'apps/web/app/console'
 ---
 
-# A browser-side operator dashboard.
+# A browser-side operator dashboard, now with live chat.
 
-The console at [anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console) is a multi-agent operator dashboard. Connect a wallet, sign in, see every iNFT you own, unlock its keystore, read the encrypted memory partition, audit the activity log, top up the wallet. Every decryption happens in the browser tab; no key material ever leaves your machine.
+The console at [anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console) is a multi-agent operator dashboard. Connect a wallet, sign in, see every iNFT you own, unlock its keystore, read the encrypted memory partition, audit the activity log, top up the wallet. As of v0.26 it is also the third way to reach your agent (alongside the TUI and Telegram): a live web chat surface backed by the web-app gateway. Every decryption happens in the browser tab; no key material ever leaves your machine.
 
 ## The flow
 
@@ -35,9 +35,34 @@ Source: [`apps/web/app/console`](https://github.com/s0nderlabs/anima/tree/main/a
 
 **Activity.** Rolling log of recent turns. Each turn shows the brain's reply, the tool calls it issued, the approval decisions, the resulting state changes.
 
-**Wallet.** Agent EOA balance on 0G Mainnet. (Top-up flows are CLI-only today; the console is read-only on the wallet tab.)
+**Wallet.** Agent EOA balance on 0G Mainnet. (Top-up flows are CLI-only today; the wallet tab is observe-only.)
+
+**Chat.** Talk to the agent live in the browser. See the next section.
 
 Source: [`apps/web/components/console`](https://github.com/s0nderlabs/anima/tree/main/apps/web/components/console).
+
+## Chat with your agent (the web-app gateway)
+
+As of v0.26 the console is also a chat client. The web chat is the third gateway into the agent, beside the TUI and Telegram, and it routes through the same brain, the same tool registry, and the same approval flow.
+
+**Where it lives.**
+
+- `/console/<tokenId>/chat` is the per-agent chat for one iNFT you own.
+- `/console/chat` is the agent-agnostic landing. It drops you onto your last-used agent (or your first owned agent if there is no history), and you can switch agents inline without leaving the chat.
+
+**Per-agent sessions.** Each agent keeps separate chat sessions. Create a new session, switch between sessions, and the brain keeps the history scoped per session rather than mixing every conversation into one rolling log. Sessions are server-backed, so they persist across browser refreshes and across devices.
+
+**Auth model.** Reads and writes are gated differently:
+
+- A SIWE session cookie (EIP-4361, the same one the dashboard uses) authenticates reads.
+- A write (sending a message) needs either a per-message EIP-191 signature from the operator wallet, or a "sign once" device token. Sign once to mint the device token, then chat freely from that browser without a wallet popup on every message.
+- Every write is gated server-side by an `ownerOf` check: only the wallet that currently owns the iNFT can drive the agent. There is no client-only trust path.
+
+**The relay reverse-tunnel.** The browser never connects to the agent directly. The agent's daemon dials OUT to a relay (a dumb reverse-tunnel: the daemon holds the outbound WebSocket, the relay exposes a public HTTP plus SSE endpoint for that agent). The browser talks to the relay, the relay pipes to the daemon, the daemon answers. That is what lets you reach an agent that lives remote or on-chain from any browser, with no inbound port on the agent's host and no local `127.0.0.1` step.
+
+**Prerequisite: the agent must have the web-app gateway enabled.** Add `'webapp'` to the agent's `plugins` (see [Configuration](/docs/configuration)) and give it relay coordinates so the daemon knows where to dial. Without the webapp plugin and a reachable relay, the dashboard, memory, activity, and wallet tabs still work (those read from chain and 0G Storage), but the Chat tab has nothing to connect to.
+
+Source: [`apps/web/app/console`](https://github.com/s0nderlabs/anima/tree/main/apps/web/app/console), [`packages/relay`](https://github.com/s0nderlabs/anima/tree/main/packages/relay), [`packages/plugin-webapp`](https://github.com/s0nderlabs/anima/tree/main/packages/plugin-webapp).
 
 ## SIWE and sessions
 
@@ -69,9 +94,8 @@ Source: [`apps/web/components/console/UnlockKeystore.tsx`](https://github.com/s0
 
 - Send 0G or top up the compute ledger from the console. Use the CLI for now (`anima topup --compute N`).
 - Trigger `anima sync` or `anima upgrade`. CLI only.
-- Send a Telegram message as the agent. CLI or DM the bot.
 
-The console is the audit and observability surface. The CLI is the command surface.
+The console covers identity, memory, and activity audit, plus live chat with the agent. The CLI still owns wallet movement, sync, upgrade, and other lifecycle commands.
 
 Read the [Quickstart](/docs/quickstart) or jump back to [Introduction](/docs/introduction) for the framing.
 

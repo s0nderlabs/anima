@@ -1,9 +1,9 @@
 'use client'
 
+import { TOOL_CATEGORIES, TOTAL_TOOL_COUNT } from '@/lib/tools-catalog'
 import { motion } from 'framer-motion'
 import { useState } from 'react'
 import { LayerHeader } from './V2Identity'
-import { TOOL_CATEGORIES, TOTAL_TOOL_COUNT } from '@/lib/tools-catalog'
 
 export function V5Limbs() {
   const [activeCategory, setActiveCategory] = useState<string | null>(null)
@@ -36,9 +36,12 @@ export function V5Limbs() {
             The brain decides. Limbs <span className="font-italic-serif italic">just execute</span>.
           </motion.h2>
           <p className="max-w-md text-[15px] leading-relaxed text-[var(--color-ink-2)] lg:col-span-5">
-            Tools are dumb on purpose. No mini-LLM inside <span className="font-mono text-[var(--color-ink)]">shell.run</span>, no
-            heuristic fallbacks inside <span className="font-mono text-[var(--color-ink)]">browser.click</span>. Brain decides everything;
-            limbs execute literal commands. Same shape as Claude Code's tools , every decision auditable.
+            Tools are dumb on purpose. No mini-LLM inside{' '}
+            <span className="font-mono text-[var(--color-ink)]">shell.run</span>, no heuristic
+            fallbacks inside{' '}
+            <span className="font-mono text-[var(--color-ink)]">browser.click</span>. Brain decides
+            everything; limbs execute literal commands. Same shape as Claude Code's tools , every
+            decision auditable.
           </p>
         </div>
 
@@ -62,7 +65,7 @@ export function V5Limbs() {
                 transition: 'opacity 0.25s',
               }}
             >
-              <div className="font-mono col-span-12 text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-2)] sm:col-span-2">
+              <div className="font-mono col-span-12 text-[10.5px] tracking-[0.04em] text-[var(--color-ink-2)] sm:col-span-2">
                 {cat.label} <span className="text-[var(--color-ink-3)]">/{cat.tools.length}</span>
               </div>
               <div className="col-span-12 flex flex-wrap gap-1.5 sm:col-span-10">

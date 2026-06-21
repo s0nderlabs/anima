@@ -9,7 +9,7 @@ export default function ActivityTab() {
   if (!ctx.agentEOA) {
     return (
       <div className="grid gap-3 pt-6">
-        <span className="kicker">ACTIVITY · WAITING ON SUBNAME</span>
+        <span className="kicker">Activity · Waiting on Subname</span>
         <p className="max-w-[44ch] text-[15.5px] leading-[1.65] text-[var(--color-ink-2)]">
           We could not resolve this agent’s wallet address from the SANN registry. Decrypt needs
           that address. Register a subname via the CLI and reload.

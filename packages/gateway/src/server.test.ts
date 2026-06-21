@@ -4,7 +4,15 @@ import { encryptToPubkey, generateBootstrapKeypair } from '@s0nderlabs/anima-cor
 import { type Address, type Hex, hexToBytes } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { ApprovalRelay } from './approval-relay'
-import { adminTickHash, approvalResponseHash, chatMessageHash, provisionMessageHash } from './auth'
+import {
+  adminTickHash,
+  approvalResponseHash,
+  chatMessageHash,
+  currentReadToken,
+  provisionMessageHash,
+  sessionGrantMessage,
+  webSessionRevokeMessage,
+} from './auth'
 import { EventHub } from './events'
 import type { RuntimeAdapter, RuntimeConfig } from './runtime'
 import { createGatewayServer } from './server'
@@ -47,6 +55,8 @@ interface SetupFixtureOpts {
   runtime?: RuntimeAdapter
   trustLocal?: boolean
   sandboxId?: string
+  readSecret?: string
+  maxSessionTtlMs?: number | null
 }
 
 async function setupFixture(opts: SetupFixtureOpts = {}): Promise<Fixture> {
@@ -62,7 +72,12 @@ async function setupFixture(opts: SetupFixtureOpts = {}): Promise<Fixture> {
     approvals: new ApprovalRelay(events),
     runtime: opts.runtime ?? new StubRuntime(),
   })
-  const server = createGatewayServer({ session, trustLocal: opts.trustLocal })
+  const server = createGatewayServer({
+    session,
+    trustLocal: opts.trustLocal,
+    readSecret: opts.readSecret,
+    maxSessionTtlMs: opts.maxSessionTtlMs,
+  })
   const port = await listenOnRandomPort(server)
   return {
     server,
@@ -319,11 +334,146 @@ describe('harness HTTP server — chat + sync', () => {
     expect(r.status).toBe(409)
   })
 
-  test('POST /sync triggers runtime flush', async () => {
-    const r = await fetch(`${fix.base}/sync`, { method: 'POST' })
+  test('POST /sync (local mode) triggers runtime flush without a signature', async () => {
+    const local = await setupFixture({ trustLocal: true, sandboxId: 'sbx-sync-local' })
+    await provisionFixture(local)
+    const r = await fetch(`${local.base}/sync`, { method: 'POST' })
     expect(r.status).toBe(200)
     const body = (await r.json()) as { slots: unknown[] }
     expect(Array.isArray(body.slots)).toBe(true)
+    local.server.close()
+    local.session.approvals.stop()
+  })
+
+  test('POST /sync (sandbox) 200 with operator-signed body', async () => {
+    const sandboxFix = await setupFixture({ trustLocal: false, sandboxId: 'sbx-sync-signed' })
+    await provisionFixture(sandboxFix)
+    const ts = Date.now()
+    const hash = adminTickHash({ action: 'sync', ts, sandboxId: 'sbx-sync-signed' })
+    const sig = await privateKeyToAccount(sandboxFix.operatorPriv).signMessage({
+      message: { raw: hexToBytes(hash) },
+    })
+    const r = await fetch(`${sandboxFix.base}/sync`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ts, signature: sig }),
+    })
+    expect(r.status).toBe(200)
+    sandboxFix.server.close()
+    sandboxFix.session.approvals.stop()
+  })
+
+  test('POST /sync (sandbox) 401 without a signature', async () => {
+    const r = await fetch(`${fix.base}/sync`, { method: 'POST' })
+    expect(r.status).toBe(401)
+    const body = (await r.json()) as { reason?: string }
+    expect(body.reason).toMatch(/signature/)
+  })
+})
+
+describe('harness HTTP server — web sessions (v0.26)', () => {
+  let fix: Fixture
+
+  beforeEach(async () => {
+    fix = await setupFixture()
+    await provisionFixture(fix)
+  })
+  afterEach(() => {
+    fix.session.approvals.stop()
+    fix.server.close()
+  })
+
+  async function signedChat(message: string, sessionId?: string): Promise<Response> {
+    const ts = Date.now()
+    const sig = await privateKeyToAccount(fix.operatorPriv).signMessage({
+      message: { raw: chatMessageHash(message, ts, fix.session.sandboxId) },
+    })
+    // sessionId is appended AFTER signing — it must NOT be in chatMessageHash.
+    return fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message, ts, signature: sig, ...(sessionId ? { sessionId } : {}) }),
+    })
+  }
+
+  test('sessionId routes to web:<id> and isolates history from other sessions + TUI', async () => {
+    expect((await signedChat('alpha one', 'alpha')).status).toBe(200)
+    expect((await signedChat('alpha two', 'alpha')).status).toBe(200)
+    expect((await signedChat('beta one', 'beta')).status).toBe(200)
+    expect((await signedChat('tui default', undefined)).status).toBe(200)
+
+    const sessionsRes = await fetch(`${fix.base}/sessions`)
+    expect(sessionsRes.status).toBe(200)
+    const { sessions } = (await sessionsRes.json()) as {
+      sessions: Array<{ id: string; messageCount: number }>
+    }
+    const ids = sessions.map(s => s.id).sort()
+    // Only web sessions are listed — the unscoped (TUI) turn does NOT appear.
+    expect(ids).toEqual(['alpha', 'beta'])
+
+    const alpha = (await (await fetch(`${fix.base}/history?sessionId=alpha`)).json()) as {
+      messages: Array<{ role: string; content: string }>
+    }
+    const beta = (await (await fetch(`${fix.base}/history?sessionId=beta`)).json()) as {
+      messages: Array<{ role: string; content: string }>
+    }
+    // alpha has 2 user+2 assistant turns; beta has 1+1 — fully isolated partitions.
+    expect(alpha.messages.length).toBe(4)
+    expect(beta.messages.length).toBe(2)
+    expect(JSON.stringify(alpha.messages)).toContain('alpha one')
+    expect(JSON.stringify(alpha.messages)).not.toContain('beta one')
+  })
+
+  test('POST /chat rejects a malformed sessionId (path-traversal guard)', async () => {
+    const r = await signedChat('hi', '../../etc/passwd')
+    expect(r.status).toBe(400)
+    const body = (await r.json()) as { error: string }
+    expect(body.error).toBe('bad-session-id')
+  })
+
+  test('GET /history rejects a malformed sessionId', async () => {
+    const r = await fetch(`${fix.base}/history?sessionId=${encodeURIComponent('a/b')}`)
+    expect(r.status).toBe(400)
+  })
+})
+
+describe('harness HTTP server — SSE read-auth (v0.26)', () => {
+  test('read routes are OPEN when no readSecret is configured (zero regression)', async () => {
+    const fix = await setupFixture()
+    await provisionFixture(fix)
+    expect((await fetch(`${fix.base}/sessions`)).status).toBe(200)
+    fix.server.close()
+    fix.session.approvals.stop()
+  })
+
+  test('read routes require a valid readToken when readSecret is set', async () => {
+    const readSecret = 'test-read-secret-abc'
+    const fix = await setupFixture({ readSecret })
+    await provisionFixture(fix)
+
+    // No token → 401.
+    expect((await fetch(`${fix.base}/sessions`)).status).toBe(401)
+    // Wrong token → 401.
+    const wrong = await fetch(`${fix.base}/sessions`, {
+      headers: { authorization: 'Bearer deadbeef' },
+    })
+    expect(wrong.status).toBe(401)
+    // Correct current-bucket token → 200.
+    const ok = await fetch(`${fix.base}/sessions`, {
+      headers: { authorization: `Bearer ${currentReadToken(readSecret)}` },
+    })
+    expect(ok.status).toBe(200)
+
+    fix.server.close()
+    fix.session.approvals.stop()
+  })
+
+  test('trustLocal bypasses read-auth even when readSecret is set', async () => {
+    const fix = await setupFixture({ readSecret: 'whatever', trustLocal: true })
+    await provisionFixture(fix)
+    expect((await fetch(`${fix.base}/sessions`)).status).toBe(200)
+    fix.server.close()
+    fix.session.approvals.stop()
   })
 })
 
@@ -851,5 +1001,281 @@ describe('harness HTTP server — approval bridge', () => {
       body: JSON.stringify({ decision: 'allow', ts, signature: sig }),
     })
     expect(r.status).toBe(404)
+  })
+})
+
+describe('harness HTTP server — device session tokens (v0.27)', () => {
+  let fix: Fixture
+
+  beforeEach(async () => {
+    fix = await setupFixture()
+    await provisionFixture(fix)
+  })
+  afterEach(() => {
+    fix.session.approvals.stop()
+    fix.server.close()
+  })
+
+  async function grant(
+    opts: { deviceId?: string; label?: string; expiresAt?: number; signerPriv?: Hex } = {},
+  ): Promise<Response> {
+    const deviceId = opts.deviceId ?? 'dev-1'
+    const expiresAt = opts.expiresAt ?? 0
+    const issuedAt = Date.now()
+    const sig = await privateKeyToAccount(opts.signerPriv ?? fix.operatorPriv).signMessage({
+      message: sessionGrantMessage({
+        deviceId,
+        scope: 'write',
+        operator: fix.operatorAddress,
+        sandboxId: fix.session.sandboxId,
+        issuedAt,
+        expiresAt,
+      }),
+    })
+    return fetch(`${fix.base}/web-session/grant`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId,
+        label: opts.label ?? 'Mac',
+        scope: 'write',
+        issuedAt,
+        expiresAt,
+        signature: sig,
+      }),
+    })
+  }
+
+  test('POST /web-session/grant from the owner mints a token', async () => {
+    const r = await grant()
+    expect(r.status).toBe(200)
+    const b = (await r.json()) as { tokenId: string; token: string; expiresAt: number }
+    expect(b.token.startsWith('anima-dev:')).toBe(true)
+    expect(b.tokenId.length).toBeGreaterThan(0)
+    expect(b.expiresAt).toBe(0)
+  })
+
+  test('POST /web-session/grant signed by a non-owner → 401', async () => {
+    const r = await grant({ signerPriv: generatePrivateKey() })
+    expect(r.status).toBe(401)
+  })
+
+  test('a replayed grant body cannot mint a second token → 409', async () => {
+    // build ONE grant body and POST it twice (captured-grant replay)
+    const deviceId = 'dev-replay'
+    const issuedAt = Date.now()
+    const expiresAt = 0
+    const sig = await privateKeyToAccount(fix.operatorPriv).signMessage({
+      message: sessionGrantMessage({
+        deviceId,
+        scope: 'write',
+        operator: fix.operatorAddress,
+        sandboxId: fix.session.sandboxId,
+        issuedAt,
+        expiresAt,
+      }),
+    })
+    const body = JSON.stringify({
+      deviceId,
+      label: 'R',
+      scope: 'write',
+      issuedAt,
+      expiresAt,
+      signature: sig,
+    })
+    const post = () =>
+      fetch(`${fix.base}/web-session/grant`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      })
+    expect((await post()).status).toBe(200) // first mint
+    expect((await post()).status).toBe(409) // replay rejected (no shadow token)
+  })
+
+  test('POST /web-session/grant returns 409 when not Ready', async () => {
+    fix.session.state = 'Provisioned'
+    const r = await grant()
+    expect(r.status).toBe(409)
+  })
+
+  test('POST /chat with a valid device bearer → 200 and needs NO signature', async () => {
+    const b = (await (await grant()).json()) as { token: string }
+    const r = await fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${b.token}` },
+      body: JSON.stringify({ message: 'hi via token', ts: Date.now() }),
+    })
+    expect(r.status).toBe(200)
+    const body = (await r.json()) as { response: string }
+    expect(body.response).toContain('hi via token')
+  })
+
+  test('POST /chat with a bad device bearer → 401 (no fallback to missing sig)', async () => {
+    const r = await fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer anima-dev:nope.deadbeef',
+      },
+      body: JSON.stringify({ message: 'hi', ts: Date.now() }),
+    })
+    expect(r.status).toBe(401)
+  })
+
+  test('a revoked device bearer can no longer chat', async () => {
+    const b = (await (await grant()).json()) as { tokenId: string; token: string }
+    // revoke (operator-signed text message bound to the tokenId)
+    const ts = Date.now()
+    const sig = await privateKeyToAccount(fix.operatorPriv).signMessage({
+      message: webSessionRevokeMessage({
+        tokenId: b.tokenId,
+        sandboxId: fix.session.sandboxId,
+        ts,
+      }),
+    })
+    const rev = await fetch(`${fix.base}/web-session/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tokenId: b.tokenId, ts, signature: sig }),
+    })
+    expect(rev.status).toBe(200)
+    // bearer now fails
+    const r = await fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${b.token}` },
+      body: JSON.stringify({ message: 'still there?', ts: Date.now() }),
+    })
+    expect(r.status).toBe(401)
+  })
+
+  test('revoke signed by a non-owner → 401', async () => {
+    const b = (await (await grant()).json()) as { tokenId: string }
+    const ts = Date.now()
+    const sig = await privateKeyToAccount(generatePrivateKey()).signMessage({
+      message: webSessionRevokeMessage({
+        tokenId: b.tokenId,
+        sandboxId: fix.session.sandboxId,
+        ts,
+      }),
+    })
+    const rev = await fetch(`${fix.base}/web-session/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tokenId: b.tokenId, ts, signature: sig }),
+    })
+    expect(rev.status).toBe(401)
+  })
+
+  test('GET /web-sessions lists the granted device (no secret leaked)', async () => {
+    await grant({ deviceId: 'dev-list', label: 'Studio' })
+    const r = await fetch(`${fix.base}/web-sessions`)
+    expect(r.status).toBe(200)
+    const b = (await r.json()) as { devices: Array<Record<string, unknown>> }
+    const d = b.devices.find(x => x.deviceId === 'dev-list')
+    expect(d).toBeDefined()
+    expect(d?.label).toBe('Studio')
+    expect(d).not.toHaveProperty('secretHash')
+  })
+
+  test('no-bearer /chat keeps the per-message sig path (regression)', async () => {
+    const ts = Date.now()
+    const message = 'plain signed'
+    const sig = await privateKeyToAccount(fix.operatorPriv).signMessage({
+      message: { raw: chatMessageHash(message, ts, fix.session.sandboxId) },
+    })
+    const ok = await fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message, ts, signature: sig }),
+    })
+    expect(ok.status).toBe(200)
+    const forged = await fetch(`${fix.base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message, ts, signature: `0x${'bb'.repeat(65)}` }),
+    })
+    expect(forged.status).toBe(401)
+  })
+})
+
+describe('harness HTTP server — device TTL cap policy (v0.27)', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  let fix: Fixture
+
+  beforeEach(async () => {
+    fix = await setupFixture({ maxSessionTtlMs: 7 * DAY }) // 7-day ceiling
+    await provisionFixture(fix)
+  })
+  afterEach(() => {
+    fix.session.approvals.stop()
+    fix.server.close()
+  })
+
+  async function grantWith(issuedAt: number, expiresAt: number): Promise<Response> {
+    const sig = await privateKeyToAccount(fix.operatorPriv).signMessage({
+      message: sessionGrantMessage({
+        deviceId: 'dev-ttl',
+        scope: 'write',
+        operator: fix.operatorAddress,
+        sandboxId: fix.session.sandboxId,
+        issuedAt,
+        expiresAt,
+      }),
+    })
+    return fetch(`${fix.base}/web-session/grant`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'dev-ttl',
+        label: 'T',
+        scope: 'write',
+        issuedAt,
+        expiresAt,
+        signature: sig,
+      }),
+    })
+  }
+
+  test('never-expire is rejected when a finite cap is set → 400', async () => {
+    const r = await grantWith(Date.now(), 0)
+    expect(r.status).toBe(400)
+    expect(((await r.json()) as { error: string }).error).toBe('never-not-allowed')
+  })
+
+  test('a TTL beyond the cap is rejected → 400', async () => {
+    const now = Date.now()
+    const r = await grantWith(now, now + 30 * DAY) // 30d > 7d cap
+    expect(r.status).toBe(400)
+    expect(((await r.json()) as { error: string }).error).toBe('ttl-too-long')
+  })
+
+  test('expiresAt <= issuedAt is rejected → 400', async () => {
+    const now = Date.now()
+    const r = await grantWith(now, now - 1000)
+    expect(r.status).toBe(400)
+    expect(((await r.json()) as { error: string }).error).toBe('bad-expiry')
+  })
+
+  test('a TTL within the cap is accepted → 200', async () => {
+    const now = Date.now()
+    const r = await grantWith(now, now + 3 * DAY)
+    expect(r.status).toBe(200)
+  })
+})
+
+describe('harness HTTP server — healthz writeAuth (v0.27)', () => {
+  test('sandbox (trustLocal off) reports writeAuth=signed', async () => {
+    const fix = await setupFixture()
+    const b = (await (await fetch(`${fix.base}/healthz`)).json()) as { writeAuth?: string }
+    expect(b.writeAuth).toBe('signed')
+    fix.server.close()
+  })
+
+  test('trustLocal reports writeAuth=trusted', async () => {
+    const fix = await setupFixture({ trustLocal: true })
+    const b = (await (await fetch(`${fix.base}/healthz`)).json()) as { writeAuth?: string }
+    expect(b.writeAuth).toBe('trusted')
+    fix.server.close()
   })
 })

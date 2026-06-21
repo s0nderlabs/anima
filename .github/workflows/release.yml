@@ -29,17 +29,32 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           PKG_VERSION="v$(node -p "require('./package.json').version")"
-          echo "tag=$TAG package.json=$PKG_VERSION"
+          echo "tag=$TAG root package.json=$PKG_VERSION"
           if [ "$TAG" != "$PKG_VERSION" ]; then
-            echo "::error::Tag $TAG does not match package.json version $PKG_VERSION."
-            echo "::error::Bump root package.json + workspace package.json files BEFORE tagging."
+            echo "::error::Tag $TAG does not match root package.json version $PKG_VERSION."
+            echo "::error::Bump root package.json + every workspace package.json BEFORE tagging."
             exit 1
           fi
+          # Per-package guard: every workspace package must share the root version.
+          # Catches the version-skew class (e.g. a newly-added package left behind
+          # at an old version) BEFORE any irreversible npm publish, instead of the
+          # post-publish "Verify published deps" step firing after 5+ packages ship.
+          ROOT_VERSION="$(node -p "require('./package.json').version")"
+          SKEW=0
+          for f in packages/*/package.json; do
+            PV="$(node -p "require('./$f').version")"
+            if [ "$PV" != "$ROOT_VERSION" ]; then
+              echo "::error::$f is $PV, expected $ROOT_VERSION (version skew)."
+              SKEW=1
+            fi
+          done
+          [ "$SKEW" -eq 0 ] || { echo "::error::Workspace version skew — bump all packages in lockstep (changeset version)."; exit 1; }
+          echo "All workspace packages at $ROOT_VERSION."
 
       # Fail-fast auth guard: a granular npm token defaults to ~30-day expiry,
       # and an expired/invalid token makes `bun publish` fail with a MISLEADING
-      # 404 ("package does not exist in this registry") only AFTER packing 7
-      # tarballs ~90s into the run (root-caused on v0.25.0, Jun 18 2026; it
+      # 404 ("package does not exist in this registry") only AFTER packing the
+      # tarballs ~90s into the run (root-caused Jun 18 2026; it
       # looked nothing like an auth error). This preflight hits the registry
       # whoami endpoint up front so a dead token fails here in ~2s with an
       # unambiguous message. curl + jq are preinstalled on ubuntu-latest, so
@@ -98,6 +113,19 @@ jobs:
 
       - name: Forge tests
         run: forge test
+
+      # Defense-in-depth before the irreversible publish: the web surface and the
+      # cross-package integration seam are gated at PR-time, but re-run them here
+      # so a tag can never publish an artifact that fails them. Same commands as
+      # ci.yml; deterministic, no live 0G.
+      - name: Web typecheck + tests + build
+        run: |
+          bun run web:typecheck
+          bun test ./apps/web
+          bun run web:build
+
+      - name: Integration tests (relay+tunnel+gateway, EIP-191 parity, SSE, harness)
+        run: bun run test:integration
 
       # bun publish does NOT honor `~/.npmrc` reliably on CI runners (verified
       # silently broken on v0.16.3 manual recovery: workflow reported success
@@ -177,6 +205,20 @@ jobs:
 
       - name: Publish @s0nderlabs/anima-plugin-telegram
         working-directory: packages/plugin-telegram
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun publish --access=public
+
+      # plugin-webapp must publish BEFORE gateway (gateway deps it via workspace:*).
+      - name: Publish @s0nderlabs/anima-plugin-webapp
+        working-directory: packages/plugin-webapp
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bun publish --access=public
+
+      # relay is standalone infra (no internal deps); order is flexible.
+      - name: Publish @s0nderlabs/anima-relay
+        working-directory: packages/relay
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bun publish --access=public
@@ -293,8 +335,11 @@ jobs:
             echo "  ✓ $bin → $(command -v "$bin")"
           done
           # Verify version of every installed @s0nderlabs/anima-* package.
-          # 6 packages total: cli + gateway + core + 3 plugins (telegram lives under deps).
-          for pkg in anima anima-gateway anima-core anima-plugin-comms anima-plugin-onchain anima-plugin-system anima-plugin-telegram; do
+          # cli + gateway + core + 4 plugins (telegram + webapp live under gateway deps).
+          # anima-relay is standalone infra (not a cli/gateway dep) so it is NOT
+          # installed transitively here — it is published + verified by the
+          # auto-discovered PACKAGES list above, not this global-install loop.
+          for pkg in anima anima-gateway anima-core anima-plugin-comms anima-plugin-onchain anima-plugin-system anima-plugin-telegram anima-plugin-webapp; do
             PKG_JSON="$HOME/.bun/install/global/node_modules/@s0nderlabs/${pkg}/package.json"
             if [ ! -f "$PKG_JSON" ]; then
               echo "::error::@s0nderlabs/${pkg} not installed (missing $PKG_JSON)"
@@ -307,7 +352,38 @@ jobs:
             fi
             echo "  ✓ @s0nderlabs/${pkg}@${INSTALLED_VERSION}"
           done
-          echo "Smoke test passed: 7 packages installed + bins resolve at ${PKG_VERSION}"
+          # BOOT PROBE: actually EXECUTE the installed binaries, not just check
+          # presence. Every package ships RAW TypeScript (main -> ./src/index.ts),
+          # so a broken transitive import, a missing runtime dep, or a top-level
+          # throw passes every presence/version check above yet bricks every
+          # fresh install + npm-bootstrap sandbox + `bun add -g` upgrade. Running
+          # the bin loads the real import graph and surfaces that class here.
+          echo "Boot-probing installed binaries..."
+          if ! anima help 2>&1 | grep -q 'Commands:'; then
+            echo "::error::anima CLI failed to boot (\`anima help\` did not print 'Commands:')"
+            anima help 2>&1 | head -30
+            exit 1
+          fi
+          echo "  ✓ anima help booted (CLI + transitive gateway/core/plugins import graph)"
+          # Relay is the load-bearing binary for the web gateway and is otherwise
+          # never executed at release time. Install it standalone, start it on an
+          # OS-assigned port, confirm it binds, then stop it.
+          for attempt in 1 2 3; do
+            rm -rf "$HOME/.bun/install/cache/@s0nderlabs"
+            if bun add -g "@s0nderlabs/anima-relay@${PKG_VERSION}"; then break; fi
+            [ "$attempt" -lt 3 ] && { echo "::warning::relay install attempt $attempt failed; retrying"; sleep 15; } || { echo "::error::anima-relay install failed at ${PKG_VERSION}"; exit 1; }
+          done
+          RELAY_PORT=0 anima-relay > /tmp/anima-relay-boot.log 2>&1 &
+          RELAY_PID=$!
+          for _ in $(seq 1 20); do grep -q 'listening' /tmp/anima-relay-boot.log && break; sleep 0.5; done
+          kill "$RELAY_PID" 2>/dev/null || true
+          if ! grep -q 'listening' /tmp/anima-relay-boot.log; then
+            echo "::error::anima-relay failed to boot + bind a port"
+            cat /tmp/anima-relay-boot.log
+            exit 1
+          fi
+          echo "  ✓ anima-relay booted + bound a port"
+          echo "Smoke test passed: packages installed, bins resolve AND boot at ${PKG_VERSION}"
 
       - name: Create GitHub release
         env:

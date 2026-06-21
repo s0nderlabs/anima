@@ -8,10 +8,14 @@ import {
   verifyApprovalSig,
   verifyChatSig,
   verifyProvisionSig,
+  verifyReadToken,
+  verifySessionGrantSig,
+  verifyWebSessionRevokeSig,
 } from './auth'
 import type { EventHub, GatewayEvent, SubscriberKind } from './events'
 import type { RuntimeConfig } from './runtime'
 import { type GatewaySession, transitionToProvisioned, transitionToReady } from './state'
+import type { WebSessionStore } from './web-session-store'
 
 export interface ServerDeps {
   session: GatewaySession
@@ -24,9 +28,42 @@ export interface ServerDeps {
    * is unreachable in local mode anyway (session starts in Ready state).
    */
   trustLocal?: boolean
+  /**
+   * v0.26 SSE read-auth (defense-in-depth, OPT-IN). When set, the daemon
+   * requires a valid `Authorization: Bearer <readToken>` on the read routes
+   * tunneled over the public relay (/events, /sessions, /history) — the token
+   * is minted server-side by the apps/web connection route (post-ownerOf) via
+   * the SAME secret, so slug knowledge alone no longer grants an event-stream
+   * wiretap. UNSET (default) keeps the prior slug-secrecy-only behavior →
+   * zero regression for existing deployments. Never enforced on the trustLocal
+   * (unix-socket) path.
+   */
+  readSecret?: string
+  /**
+   * v0.27 device-session store. When set, the daemon can mint a long-lived web
+   * device token after ONE operator grant signature (POST /web-session/grant)
+   * and accept that opaque bearer on /chat IN PLACE of a per-message EIP-191
+   * sig — so the operator stops signing every message. Purely additive: the
+   * per-message-sig path is untouched, and a request with no device bearer falls
+   * through to it. Unset → feature off (zero regression).
+   */
+  webSessions?: WebSessionStore
+  /**
+   * Operator policy ceiling on device-token lifetime (ms). A finite number caps
+   * how long a granted device may live (and DISALLOWS the never-expire option,
+   * since 0 exceeds any finite cap). `null`/undefined = no cap (every UI preset,
+   * including "never", is honored). Enforced at /web-session/grant.
+   */
+  maxSessionTtlMs?: number | null
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' } as const
+
+/**
+ * v0.26: web session id grammar. Strict so it survives `sanitizeChannelKey`
+ * unchanged and can never traverse the conversations dir as a filename.
+ */
+const SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, JSON_HEADERS)
@@ -57,6 +94,12 @@ async function readJson(req: http.IncomingMessage, maxBytes = 256 * 1024): Promi
   })
 }
 
+/** Extract a bearer token from the Authorization header ('' if absent). */
+function extractBearer(req: http.IncomingMessage): string {
+  const auth = req.headers.authorization
+  return typeof auth === 'string' ? auth.replace(/^Bearer\s+/i, '').trim() : ''
+}
+
 /**
  * v0.24.14: parse `?client=tui|dashboard|other` from a /events URL. Anything
  * unrecognized falls through to `other`. Used to tag SSE subscribers so the
@@ -72,7 +115,10 @@ function parseClientKind(url: string): SubscriberKind {
   return 'other'
 }
 
-function ssePayload(event: GatewayEvent): string {
+// Exported for the SSE wire-format golden test (test/integration/sse-contract):
+// this exact string is re-decoded by hand-rolled parsers in the TUI and the web
+// client, so the format is a cross-surface contract. Keep it the single producer.
+export function ssePayload(event: GatewayEvent): string {
   return `id: ${event.seq}\nevent: ${event.kind}\ndata: ${JSON.stringify({ ts: event.ts, data: event.data })}\n\n`
 }
 
@@ -115,6 +161,28 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
   const log = deps.logger ?? (() => {})
   const { session } = deps
   const trustLocal = deps.trustLocal === true
+  const readSecret = deps.readSecret
+
+  /**
+   * v0.26: gate a read route (/events, /sessions, /history) over the public
+   * relay. Returns true when allowed: trustLocal (unix socket) always passes;
+   * an unset readSecret means the feature is OFF (prior slug-secrecy behavior,
+   * zero regression); otherwise a valid bearer readToken is required.
+   */
+  const readAuthOk = (req: http.IncomingMessage): boolean => {
+    if (trustLocal || !readSecret) return true
+    const auth = req.headers.authorization
+    const token = typeof auth === 'string' ? auth.replace(/^Bearer\s+/i, '').trim() : ''
+    return verifyReadToken({ readSecret, token })
+  }
+
+  /**
+   * v0.27: the device-session store lives in the runtime's agent dir (only known
+   * after the runtime resolves its agentId at start). `deps.webSessions` is an
+   * optional test override; otherwise resolve from the runtime per request.
+   */
+  const resolveWebSessions = (): WebSessionStore | null =>
+    deps.webSessions ?? session.runtime.webSessionStore?.() ?? null
 
   return http.createServer(async (req, res) => {
     const url = req.url ?? '/'
@@ -165,10 +233,23 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
           listeners,
           permsMode,
           slots,
+          // v0.26: read-auth posture so apps/web (and operators) can detect a
+          // misconfig where the relay-tunneled read routes are wide open.
+          // 'enforced' = a readSecret is set (bearer readToken required);
+          // 'open' = slug-secrecy only. trustLocal sockets are always 'open'.
+          readAuth: readSecret ? ('enforced' as const) : ('open' as const),
+          // v0.27 write-auth posture so the client knows whether to bother
+          // signing. 'trusted' = trustLocal (unix socket / operator-opted local)
+          // → no signature needed at all. 'signed' = writes require either a
+          // device token (one grant) or a per-message EIP-191 sig.
+          writeAuth: trustLocal ? ('trusted' as const) : ('signed' as const),
         })
       }
 
       if (method === 'GET' && (url === '/events' || url.startsWith('/events?'))) {
+        if (!readAuthOk(req)) {
+          return send(res, 401, { error: 'unauthorized', reason: 'read-token' })
+        }
         const sinceHeader = req.headers['last-event-id']
         const sinceSeq = sinceHeader ? Number.parseInt(String(sinceHeader), 10) : undefined
         // v0.24.14: accept `?client=tui|dashboard|other` so the daemon can
@@ -178,6 +259,34 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
         const clientKind = parseClientKind(url)
         attachSse(res, session.events, Number.isFinite(sinceSeq) ? sinceSeq : undefined, clientKind)
         return
+      }
+
+      // v0.26: list the agent's web conversation sessions (channels keyed
+      // `web:<id>`). Read route — gated by the same readToken as /events. Safe
+      // before Ready (returns []). Runtimes without the method (stub pre-wire)
+      // also return [].
+      if (method === 'GET' && (url === '/sessions' || url.startsWith('/sessions?'))) {
+        if (!readAuthOk(req)) {
+          return send(res, 401, { error: 'unauthorized', reason: 'read-token' })
+        }
+        const sessions = session.runtime.listWebSessions?.() ?? []
+        return send(res, 200, { sessions })
+      }
+
+      // v0.26: rehydrate one session's user/assistant transcript so the console
+      // resumes a thread across reloads. Read route — readToken gated.
+      if (method === 'GET' && url.startsWith('/history')) {
+        if (!readAuthOk(req)) {
+          return send(res, 401, { error: 'unauthorized', reason: 'read-token' })
+        }
+        const q = url.indexOf('?')
+        const sessionId =
+          q >= 0 ? (new URLSearchParams(url.slice(q + 1)).get('sessionId') ?? '') : ''
+        if (!SESSION_ID_RE.test(sessionId)) {
+          return send(res, 400, { error: 'bad-session-id' })
+        }
+        const messages = session.runtime.getSessionHistory?.(sessionId) ?? []
+        return send(res, 200, { messages })
       }
 
       if (method === 'POST' && url === '/bootstrap/provision') {
@@ -324,28 +433,60 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
           ts: number
           signature?: Hex
           operatorAddress?: Address
+          sessionId?: string
         }
         if (!body?.message || typeof body.ts !== 'number') {
           return send(res, 400, { error: 'missing-fields' })
+        }
+        // v0.26: optional per-session routing. sessionId is a ROUTING-ONLY
+        // field — it is NOT part of the signed chatMessageHash (the operator's
+        // sig still covers only {message, ts, sandboxId}), so it never affects
+        // signature parity or the TUI. Validate strictly so it survives
+        // sanitizeChannelKey unchanged and can't traverse the conversations dir.
+        let channelKey: string | undefined
+        if (body.sessionId !== undefined) {
+          if (typeof body.sessionId !== 'string' || !SESSION_ID_RE.test(body.sessionId)) {
+            return send(res, 400, { error: 'bad-session-id' })
+          }
+          channelKey = `web:${body.sessionId}`
         }
         const operator = session.operatorAddress
         if (!operator) {
           return send(res, 500, { error: 'operator-not-set' })
         }
         if (!trustLocal) {
-          if (!body.signature) {
-            return send(res, 400, { error: 'missing-fields' })
-          }
-          const verified = await verifyChatSig({
-            message: body.message,
-            ts: body.ts,
-            sandboxId: session.sandboxId,
-            signature: body.signature,
-            expectedOperator: operator,
-          })
-          if (!verified.ok) {
-            log(`chat-rejected reason=${verified.reason}`)
-            return send(res, 401, { error: 'unauthorized', reason: verified.reason })
+          // v0.27: accept a device token (one prior grant) as the write auth.
+          // Only triggers when an `anima-dev:` bearer is present; otherwise the
+          // existing per-message-sig path below runs UNCHANGED. A device bearer
+          // that is present but invalid (revoked/expired/wrong-sandbox/bad-secret)
+          // is rejected outright rather than falling back to a missing sig.
+          const bearer = extractBearer(req)
+          if (bearer.startsWith('anima-dev:')) {
+            const granted =
+              resolveWebSessions()?.verify(bearer, {
+                sandboxId: session.sandboxId,
+                operator,
+              }) ?? null
+            if (!granted) {
+              log('chat-rejected reason=device-token-invalid')
+              return send(res, 401, { error: 'unauthorized', reason: 'device-token-invalid' })
+            }
+            // Authorized: the grant already proved operator == iNFT owner.
+          } else {
+            if (!body.signature) {
+              return send(res, 400, { error: 'missing-fields' })
+            }
+            const verified = await verifyChatSig({
+              message: body.message,
+              ts: body.ts,
+              sandboxId: session.sandboxId,
+              signature: body.signature,
+              expectedOperator: operator,
+            })
+            if (!verified.ok) {
+              log(`chat-rejected reason=${verified.reason}`)
+              return send(res, 401, { error: 'unauthorized', reason: verified.reason })
+            }
           }
         }
         try {
@@ -354,6 +495,7 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
             ts: body.ts,
             signature: body.signature ?? '0x',
             operatorAddress: operator,
+            channelKey,
           })
           return send(res, 200, result)
         } catch (e) {
@@ -362,9 +504,192 @@ export function createGatewayServer(deps: ServerDeps): http.Server {
         }
       }
 
+      // v0.27: mint a device token from ONE operator grant signature. ALWAYS
+      // sig-verified (even under trustLocal) — a write-capable device token must
+      // be operator-authorized regardless of transport. The daemon recovers the
+      // signer over sessionGrantHash and compares to its OWN operator; apps/web
+      // is a dumb proxy and can never forge a grant (no operator key).
+      if (method === 'POST' && url === '/web-session/grant') {
+        if (session.state !== 'Ready') {
+          return send(res, 409, { error: 'not-ready', state: session.state })
+        }
+        const operator = session.operatorAddress
+        if (!operator) {
+          return send(res, 500, { error: 'operator-not-set' })
+        }
+        const grantStore = resolveWebSessions()
+        if (!grantStore) {
+          return send(res, 501, { error: 'web-sessions-unavailable' })
+        }
+        const body = (await readJson(req).catch(() => null)) as {
+          deviceId?: string
+          label?: string
+          scope?: string
+          issuedAt?: number
+          expiresAt?: number
+          signature?: Hex
+        } | null
+        if (
+          !body ||
+          typeof body.deviceId !== 'string' ||
+          !SESSION_ID_RE.test(body.deviceId) ||
+          typeof body.issuedAt !== 'number' ||
+          typeof body.expiresAt !== 'number' ||
+          !body.signature
+        ) {
+          return send(res, 400, { error: 'bad-grant' })
+        }
+        // MVP: only the 'write' scope (chat). sync/approval keep per-action sigs.
+        if (body.scope !== 'write') {
+          return send(res, 400, { error: 'bad-scope' })
+        }
+        const label =
+          typeof body.label === 'string' && body.label.trim()
+            ? body.label.trim().slice(0, 64)
+            : 'web device'
+        // Enforce the operator policy ceiling. A finite cap disallows never-expire.
+        const maxTtl = deps.maxSessionTtlMs
+        if (body.expiresAt === 0) {
+          if (typeof maxTtl === 'number') {
+            return send(res, 400, { error: 'never-not-allowed', maxTtlMs: maxTtl })
+          }
+        } else {
+          const ttl = body.expiresAt - body.issuedAt
+          if (ttl <= 0) {
+            return send(res, 400, { error: 'bad-expiry' })
+          }
+          if (typeof maxTtl === 'number' && ttl > maxTtl) {
+            return send(res, 400, { error: 'ttl-too-long', maxTtlMs: maxTtl })
+          }
+        }
+        const verified = await verifySessionGrantSig({
+          deviceId: body.deviceId,
+          scope: 'write',
+          operator,
+          sandboxId: session.sandboxId,
+          issuedAt: body.issuedAt,
+          expiresAt: body.expiresAt,
+          signature: body.signature,
+        })
+        if (!verified.ok) {
+          log(`grant-rejected reason=${verified.reason}`)
+          return send(res, 401, { error: 'unauthorized', reason: verified.reason })
+        }
+        // Replay guard: a captured grant POST re-sent within the freshness window
+        // would otherwise mint a SECOND invisible token (new tokenId) the operator
+        // can't see or revoke. Consume the signature once.
+        if (!grantStore.markGrantConsumed(body.signature)) {
+          log('grant-rejected reason=replay')
+          return send(res, 409, { error: 'grant-replayed' })
+        }
+        const minted = grantStore.mint({
+          deviceId: body.deviceId,
+          label,
+          scope: 'write',
+          operator,
+          sandboxId: session.sandboxId,
+          issuedAt: body.issuedAt,
+          expiresAt: body.expiresAt,
+        })
+        log(`device-granted tokenId=${minted.tokenId} expiresAt=${minted.expiresAt}`)
+        return send(res, 200, minted)
+      }
+
+      // v0.27: list the operator's authorized devices (never leaks the secret).
+      // Read route — gated by the same readAuth as /events,/sessions,/history.
+      if (method === 'GET' && (url === '/web-sessions' || url.startsWith('/web-sessions?'))) {
+        if (!readAuthOk(req)) {
+          return send(res, 401, { error: 'unauthorized', reason: 'read-token' })
+        }
+        const devices = resolveWebSessions()?.list() ?? []
+        return send(res, 200, { devices })
+      }
+
+      // v0.27: revoke a device token. Operator-signed (adminTick over an action
+      // string that BINDS the tokenId, so a revoke sig can't be replayed onto a
+      // different device within the freshness window). trustLocal bypasses the
+      // sig like the other admin routes. NOT under /admin/* (which the relay
+      // blocks) — the browser must reach revoke through the relay; it is gated by
+      // the operator sig, not by being unreachable.
+      if (method === 'POST' && url === '/web-session/revoke') {
+        const operator = session.operatorAddress
+        if (!operator) {
+          return send(res, 500, { error: 'operator-not-set' })
+        }
+        const revokeStore = resolveWebSessions()
+        if (!revokeStore) {
+          return send(res, 501, { error: 'web-sessions-unavailable' })
+        }
+        const body = (await readJson(req).catch(() => null)) as {
+          tokenId?: string
+          ts?: number
+          signature?: Hex
+        } | null
+        if (!body || typeof body.tokenId !== 'string' || !SESSION_ID_RE.test(body.tokenId)) {
+          return send(res, 400, { error: 'bad-fields' })
+        }
+        if (!trustLocal) {
+          if (typeof body.ts !== 'number' || !body.signature) {
+            return send(res, 401, {
+              error: 'unauthorized',
+              reason: 'revoke requires {ts, signature} signed by operator',
+            })
+          }
+          const verify = await verifyWebSessionRevokeSig({
+            tokenId: body.tokenId,
+            ts: body.ts,
+            sandboxId: session.sandboxId,
+            signature: body.signature,
+            operator,
+          })
+          if (!verify.ok) {
+            return send(res, 401, { error: 'unauthorized', reason: verify.reason })
+          }
+        }
+        if (session.state !== 'Ready') {
+          return send(res, 409, { error: 'not-ready', state: session.state })
+        }
+        const ok = revokeStore.revoke(body.tokenId)
+        if (!ok) {
+          return send(res, 404, { error: 'unknown-token' })
+        }
+        log(`device-revoked tokenId=${body.tokenId}`)
+        return send(res, 200, { revoked: true })
+      }
+
       if (method === 'POST' && url === '/sync') {
         if (session.state !== 'Ready') {
           return send(res, 409, { error: 'not-ready', state: session.state })
+        }
+        // /sync forces paid on-chain memory/activity anchoring. Over the public
+        // web tunnel (trustLocal=false) it MUST be operator-signed, exactly like
+        // /chat — otherwise anyone with the secret slug could drain gas. Local
+        // unix-socket callers (trustLocal=true, 0600 perm) are pre-trusted.
+        if (!trustLocal) {
+          const operator = session.operatorAddress
+          if (!operator) {
+            return send(res, 500, { error: 'operator-not-set' })
+          }
+          const body = (await readJson(req).catch(() => null)) as {
+            ts?: number
+            signature?: Hex
+          } | null
+          if (!body || typeof body.ts !== 'number' || !body.signature) {
+            return send(res, 401, {
+              error: 'unauthorized',
+              reason: 'sync requires {ts, signature} body signed by operator',
+            })
+          }
+          const verify = await verifyAdminTickSig({
+            action: 'sync',
+            ts: body.ts,
+            sandboxId: session.sandboxId,
+            signature: body.signature,
+            expectedOperator: operator,
+          })
+          if (!verify.ok) {
+            return send(res, 401, { error: 'unauthorized', reason: verify.reason })
+          }
         }
         try {
           const result = await session.runtime.flushSync()

@@ -7,7 +7,8 @@
     "dev": "next dev --turbopack -p 3210",
     "build": "next build",
     "start": "next start -p 3210",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test ."
   },
   "dependencies": {
     "@rainbow-me/rainbowkit": "^2.2.11",
@@ -24,6 +25,7 @@
     "rehype-sanitize": "^6.0.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.0",
+    "streamdown": "^2.5.0",
     "viem": "^2.48.11",
     "wagmi": "^2.14"
   },

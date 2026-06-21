@@ -1,8 +1,8 @@
 'use client'
 
-import { motion } from 'framer-motion'
 import { CONTRACTS, addressUrl, truncate } from '@/lib/chainscan'
 import { SPECTER, SPECTER_SLOTS } from '@/lib/snapshot'
+import { motion } from 'framer-motion'
 
 const cardEntrance = {
   hidden: { opacity: 0, y: 30, rotate: -0.6 },
@@ -35,12 +35,12 @@ export function V2Identity() {
             </motion.h2>
             <p className="max-w-md text-[15px] leading-relaxed text-[var(--color-ink-2)]">
               Every anima is an iNFT under ERC-7857 on 0G Chain. Six IntelligentData slots anchor
-              everything intrinsic to the agent: keystore, memory index, identity, persona,
-              profile, activity log. Transfer the iNFT, transfer the agent.
+              everything intrinsic to the agent: keystore, memory index, identity, persona, profile,
+              activity log. Transfer the iNFT, transfer the agent.
             </p>
-            <div className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] px-3 py-1.5 text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-2)]">
+            <div className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] px-3 py-1.5 text-[10.5px] tracking-[0.04em] text-[var(--color-ink-2)]">
               <span className="block h-1.5 w-1.5 rounded-full bg-[var(--color-ink)]" />
-              token #{SPECTER.iNFT} · specter
+              Token #{SPECTER.iNFT} · specter
             </div>
           </div>
 
@@ -73,14 +73,12 @@ function CertificateCard() {
         aria-hidden
         className="pointer-events-none absolute -inset-px rounded-[10px] border border-[var(--color-ink)]"
       />
-      <div className="font-mono mb-1 text-[10.5px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
-        ANIMA AGENT NFT · ERC-7857
+      <div className="font-mono mb-1 text-[10.5px] tracking-[0.04em] text-[var(--color-ink-3)]">
+        Anima Agent NFT · ERC-7857
       </div>
       <div className="font-display mb-5 flex items-baseline justify-between gap-3 text-[28px] font-medium leading-none text-[var(--color-ink)]">
         <span>token #{SPECTER.iNFT}</span>
-        <span className="font-body text-[15px] font-medium text-[var(--color-ink-2)]">
-          specter
-        </span>
+        <span className="font-body text-[15px] font-medium text-[var(--color-ink-2)]">specter</span>
       </div>
 
       <div className="space-y-1.5 border-y border-[var(--color-border)] py-4">
@@ -93,7 +91,7 @@ function CertificateCard() {
             transition={{ duration: 0.4, delay: 0.5 + idx * 0.06 }}
             className="font-mono flex items-baseline justify-between gap-3 text-[12px]"
           >
-            <span className="text-[var(--color-ink-2)]">slot · {slot.name}</span>
+            <span className="text-[var(--color-ink-2)]">Slot · {slot.name}</span>
             <span className="text-[var(--color-ink)]">{slot.hash}</span>
           </motion.div>
         ))}
@@ -101,7 +99,7 @@ function CertificateCard() {
 
       <div className="font-mono mt-4 flex flex-col gap-2 text-[12px]">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[var(--color-ink-3)] uppercase tracking-[0.16em]">owner</span>
+          <span className="text-[var(--color-ink-3)] tracking-[0.04em]">Owner</span>
           <span className="text-[var(--color-ink)]">{truncate(SPECTER.owner, 6, 4)}</span>
         </div>
         <a
@@ -110,7 +108,7 @@ function CertificateCard() {
           rel="noreferrer"
           className="flex items-baseline justify-between gap-3 text-[var(--color-ink-2)] transition hover:text-[var(--color-ink)]"
         >
-          <span className="uppercase tracking-[0.16em]">contract</span>
+          <span className="tracking-[0.04em]">Contract</span>
           <span>
             {truncate(CONTRACTS.AnimaAgentNFT, 8, 6)} <span aria-hidden>↗</span>
           </span>
@@ -118,8 +116,8 @@ function CertificateCard() {
       </div>
 
       {/* Faux corner stamps for "document" feel */}
-      <CornerStamp className="-top-3 left-6" label="0G CHAIN" />
-      <CornerStamp className="-bottom-3 right-6 rotate-3" label="VERIFIED" />
+      <CornerStamp className="-top-3 left-6" label="0G Chain" />
+      <CornerStamp className="-bottom-3 right-6 rotate-3" label="Verified" />
     </div>
   )
 }
@@ -127,7 +125,7 @@ function CertificateCard() {
 function CornerStamp({ className, label }: { className: string; label: string }) {
   return (
     <div
-      className={`pointer-events-none absolute font-mono select-none rounded-full border border-[var(--color-ink-2)] bg-[var(--color-paper)] px-3 py-1 text-[9px] uppercase tracking-[0.22em] text-[var(--color-ink-2)] ${className}`}
+      className={`pointer-events-none absolute font-mono select-none rounded-full border border-[var(--color-ink-2)] bg-[var(--color-paper)] px-3 py-1 text-[9px] tracking-[0.04em] text-[var(--color-ink-2)] ${className}`}
     >
       {label}
     </div>
@@ -138,14 +136,14 @@ export function LayerHeader({ idx, title, pill }: { idx: string; title: string; 
   return (
     <div className="mb-12 flex items-center justify-between gap-6 text-[var(--color-ink-2)]">
       <div className="flex items-baseline gap-4">
-        <span className="font-mono text-[12px] uppercase tracking-[0.22em] text-[var(--color-ink-3)]">
+        <span className="font-mono text-[12px] tracking-[0.04em] text-[var(--color-ink-3)]">
           {idx}
         </span>
         <span className="font-display text-[24px] font-light tracking-tight text-[var(--color-ink)]">
           {title}
         </span>
       </div>
-      <span className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1 text-[10.5px] uppercase tracking-[0.18em] text-[var(--color-ink-2)]">
+      <span className="font-mono inline-flex items-center gap-2 rounded-full border border-[var(--color-border)] bg-[var(--color-paper)] px-3 py-1 text-[10.5px] tracking-[0.04em] text-[var(--color-ink-2)]">
         {pill}
       </span>
     </div>

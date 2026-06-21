@@ -13,7 +13,8 @@
     { "path": "../plugin-system" },
     { "path": "../plugin-comms" },
     { "path": "../plugin-onchain" },
-    { "path": "../plugin-telegram" }
+    { "path": "../plugin-telegram" },
+    { "path": "../plugin-webapp" }
   ],
   "include": ["src/**/*.ts"]
 }

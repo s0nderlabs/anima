@@ -1,0 +1,33 @@
+{
+  "name": "@s0nderlabs/anima-plugin-webapp",
+  "version": "0.26.0",
+  "type": "module",
+  "description": "Web-app gateway plugin for anima — a dumb reverse-tunnel client that lets a browser reach the agent from anywhere through the existing gateway HTTP+SSE contract",
+  "license": "MIT",
+  "homepage": "https://github.com/s0nderlabs/anima",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s0nderlabs/anima.git",
+    "directory": "packages/plugin-webapp"
+  },
+  "bugs": {
+    "url": "https://github.com/s0nderlabs/anima/issues"
+  },
+  "keywords": ["0g", "anima", "agent", "webapp", "websocket", "relay", "gateway", "plugin"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "bun": ">=1.1"
+  },
+  "files": ["src", "README.md"],
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@s0nderlabs/anima-core": "workspace:*"
+  }
+}

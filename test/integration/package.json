@@ -1,0 +1,20 @@
+{
+  "name": "@s0nderlabs/anima-integration-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Committed, deterministic cross-package integration + contract tests. Never published. Runs in CI with no live 0G (stub brain, local viem keys).",
+  "scripts": {
+    "test": "bun test ."
+  },
+  "dependencies": {
+    "@s0nderlabs/anima-core": "workspace:*",
+    "@s0nderlabs/anima-gateway": "workspace:*",
+    "@s0nderlabs/anima-relay": "workspace:*",
+    "@s0nderlabs/anima-plugin-webapp": "workspace:*",
+    "@s0nderlabs/anima-plugin-telegram": "workspace:*",
+    "@s0nderlabs/anima-plugin-system": "workspace:*",
+    "@s0nderlabs/anima-plugin-comms": "workspace:*",
+    "@s0nderlabs/anima-plugin-onchain": "workspace:*",
+    "viem": "2.48.11"
+  }
+}
