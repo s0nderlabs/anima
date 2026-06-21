@@ -373,7 +373,11 @@ jobs:
             if bun add -g "@s0nderlabs/anima-relay@${PKG_VERSION}"; then break; fi
             [ "$attempt" -lt 3 ] && { echo "::warning::relay install attempt $attempt failed; retrying"; sleep 15; } || { echo "::error::anima-relay install failed at ${PKG_VERSION}"; exit 1; }
           done
-          RELAY_PORT=0 anima-relay > /tmp/anima-relay-boot.log 2>&1 &
+          # ANIMA_RELAY_DEV=1: the relay fail-closes without a credential
+          # (RELAY_HMAC_SECRET / RELAY_TOKEN) by design; the dev flag lets the
+          # boot probe bind a port without minting a real secret. (v0.26.0 smoke
+          # failed here because this flag was missing.)
+          ANIMA_RELAY_DEV=1 RELAY_PORT=0 anima-relay > /tmp/anima-relay-boot.log 2>&1 &
           RELAY_PID=$!
           for _ in $(seq 1 20); do grep -q 'listening' /tmp/anima-relay-boot.log && break; sleep 0.5; done
           kill "$RELAY_PID" 2>/dev/null || true
