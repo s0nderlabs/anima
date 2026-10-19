@@ -27,8 +27,8 @@ Anima is a CLI-hosted agent harness where the agent's identity, memory, reasonin
 
 The pitch in one line: Hermes, OpenClaw, and Claude Code can all run on a VPS, but the agent is still a process tied to one server. Anima makes the agent itself an on-chain entity. The agent is an iNFT plus a Storage namespace, only wakes on a trigger, survives operator death.
 
-Full documentation: [anima.s0nderlabs.xyz/docs](https://anima.s0nderlabs.xyz/docs)
-Operator console: [anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console)
+Full documentation: [anima.s0nderlabs.com/docs](https://anima.s0nderlabs.com/docs)
+Operator console: [anima.s0nderlabs.com/console](https://anima.s0nderlabs.com/console)
 
 <details>
 <summary><b>For hackathon judges</b> · click to expand (30-second on-chain verification, contract table, reproduction)</summary>
@@ -73,13 +73,13 @@ anima init      # interactive wizard, picks mainnet 16661 or testnet 16602
 anima           # drops into the TUI, every chat turn anchors memory on chain
 ```
 
-The browser-only [operator console](https://anima.s0nderlabs.xyz/console) accepts any wallet that owns an Anima iNFT: SIWE sign-in, EIP-712 unlock, then the encrypted memory partition is fetched from 0G Storage and decrypted in-browser (no key material ever leaves the tab). As of v0.26 the console is also the **web-app gateway**, a third way to reach the agent beside the TUI and Telegram: chat live with your agent from any browser (per-agent sessions, sign-once device auth) over a relay reverse-tunnel, with writes gated by a per-message EIP-191 signature or a device token and a server-side ownerOf check.
+The browser-only [operator console](https://anima.s0nderlabs.com/console) accepts any wallet that owns an Anima iNFT: SIWE sign-in, EIP-712 unlock, then the encrypted memory partition is fetched from 0G Storage and decrypted in-browser (no key material ever leaves the tab). As of v0.26 the console is also the **web-app gateway**, a third way to reach the agent beside the TUI and Telegram: chat live with your agent from any browser (per-agent sessions, sign-once device auth) over a relay reverse-tunnel, with writes gated by a per-message EIP-191 signature or a device token and a server-side ownerOf check.
 
 How the five sponsor-accepted components plug in, with code paths and tx-level evidence: see the **[0G integration](#0g-integration)** section below.
 
 **For deeper exploration:**
-- [anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console): browser-only operator console; any iNFT-holding wallet can decrypt their agent's memory in-tab and chat live with the agent over the web-app gateway.
-- [anima.s0nderlabs.xyz/llms-full.txt](https://anima.s0nderlabs.xyz/llms-full.txt): single-file ~35KB dump of every doc, structured for LLM ingestion.
+- [anima.s0nderlabs.com/console](https://anima.s0nderlabs.com/console): browser-only operator console; any iNFT-holding wallet can decrypt their agent's memory in-tab and chat live with the agent over the web-app gateway.
+- [anima.s0nderlabs.com/llms-full.txt](https://anima.s0nderlabs.com/llms-full.txt): single-file ~35KB dump of every doc, structured for LLM ingestion.
 - [chainscan.0g.ai/token/.../1](https://chainscan.0g.ai/token/0x9e71d79f06f956d4d2666b5c93dafab721c84721/1): first minted Anima iNFT (tokenId 1).
 
 </details>
@@ -97,7 +97,7 @@ The wizard mints the iNFT, opens a 0G Compute ledger, generates an agent EOA, en
 
 ## For Agents
 
-If you're an AI agent installing anima for a user: bun is required (CLI shebangs `bun`; `npm install -g` succeeds but the binary fails without bun), and `anima init` is interactive with eight blocking prompts (puppet the TUI via `tmux send-keys` if you have shell access, or guide the human through the wizard; naive stdin piping fails). Full guide: [anima.s0nderlabs.xyz/docs/agents](https://anima.s0nderlabs.xyz/docs/agents). Machine-readable surfaces: [/llms.txt](https://anima.s0nderlabs.xyz/llms.txt) (index) and [/llms-full.txt](https://anima.s0nderlabs.xyz/llms-full.txt) (single-file dump). Per-page raw markdown at `/docs/<slug>.md`.
+If you're an AI agent installing anima for a user: bun is required (CLI shebangs `bun`; `npm install -g` succeeds but the binary fails without bun), and `anima init` is interactive with eight blocking prompts (puppet the TUI via `tmux send-keys` if you have shell access, or guide the human through the wizard; naive stdin piping fails). Full guide: [anima.s0nderlabs.com/docs/agents](https://anima.s0nderlabs.com/docs/agents). Machine-readable surfaces: [/llms.txt](https://anima.s0nderlabs.com/llms.txt) (index) and [/llms-full.txt](https://anima.s0nderlabs.com/llms-full.txt) (single-file dump). Per-page raw markdown at `/docs/<slug>.md`.
 
 ## How it works
 
@@ -165,7 +165,7 @@ The `anima init` wizard runs in four phases.
 
 **Phase D.** Writes `anima.config.ts` with `identity.iNFT`, `identity.operator`, `identity.agent`, `brain.provider`, `brain.model`.
 
-Full walkthrough: [docs/quickstart](https://anima.s0nderlabs.xyz/docs/quickstart).
+Full walkthrough: [docs/quickstart](https://anima.s0nderlabs.com/docs/quickstart).
 
 ## Operate
 
@@ -198,7 +198,7 @@ Admin:
 
 - `anima admin autotopup-tick` live-fires one `AutoTopupManager` poll cycle for diagnosing envelope refills.
 
-Full CLI surface: [docs/cli](https://anima.s0nderlabs.xyz/docs/cli).
+Full CLI surface: [docs/cli](https://anima.s0nderlabs.com/docs/cli).
 
 ## Sandbox vs local
 
@@ -231,7 +231,7 @@ The brain ships with a battery-included tool surface. Every dangerous call passe
 | `code.execute` | Run code in the persistent cwd. |
 | `delegate.task` | Sub-brain. Surfaces Claude Code subagents. |
 
-Full tool surface: [docs/tools](https://anima.s0nderlabs.xyz/docs/tools).
+Full tool surface: [docs/tools](https://anima.s0nderlabs.com/docs/tools).
 
 ## Approvals and permissions
 
@@ -261,7 +261,7 @@ Nine workspace packages, all published as `@s0nderlabs/anima-*` at the same vers
 | `packages/plugin-webapp` | [`@s0nderlabs/anima-plugin-webapp`](https://www.npmjs.com/package/@s0nderlabs/anima-plugin-webapp) |
 | `packages/relay` | [`@s0nderlabs/anima-relay`](https://www.npmjs.com/package/@s0nderlabs/anima-relay) |
 
-The web app at `apps/web` ships the landing page at [anima.s0nderlabs.xyz](https://anima.s0nderlabs.xyz), the docs at `/docs`, and the operator console at `/console`. Private, not published.
+The web app at `apps/web` ships the landing page at [anima.s0nderlabs.com](https://anima.s0nderlabs.com), the docs at `/docs`, and the operator console at `/console`. Private, not published.
 
 CI publishes all nine packages on a `v*` tag push via `.github/workflows/release.yml`. Topo order: core, plugin-comms, plugin-onchain, plugin-system, plugin-telegram, plugin-webapp, relay, gateway, cli.
 
@@ -295,13 +295,13 @@ Linux and Windows see three sources (Keychain is macOS only).
 
 `anima.config.ts` is a TS module exporting `defineConfig({ ... })`. The full type lives at [`packages/core/src/config.ts`](https://github.com/s0nderlabs/anima/blob/main/packages/core/src/config.ts). Keys for identity, network, brain, plugins, tools, imports, operator hint, approvals, skills, prompt append, vision, economy (auto-topup), deploy target, sandbox.
 
-Full reference: [docs/configuration](https://anima.s0nderlabs.xyz/docs/configuration).
+Full reference: [docs/configuration](https://anima.s0nderlabs.com/docs/configuration).
 
 ## Console
 
-[anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console) is a multi-agent operator dashboard. Connect a wallet, sign in with EIP-4361 (SIWE), enumerate every iNFT you own on mainnet. Pick one, unlock the keystore via an EIP-712 typed-data signature (HKDF-SHA256 plus AES-256-GCM, all browser-side), browse the decrypted memory, audit the activity log, view the wallet position. No key material leaves the tab.
+[anima.s0nderlabs.com/console](https://anima.s0nderlabs.com/console) is a multi-agent operator dashboard. Connect a wallet, sign in with EIP-4361 (SIWE), enumerate every iNFT you own on mainnet. Pick one, unlock the keystore via an EIP-712 typed-data signature (HKDF-SHA256 plus AES-256-GCM, all browser-side), browse the decrypted memory, audit the activity log, view the wallet position. No key material leaves the tab.
 
-Full walkthrough: [docs/console](https://anima.s0nderlabs.xyz/docs/console).
+Full walkthrough: [docs/console](https://anima.s0nderlabs.com/docs/console).
 
 ## Develop
 
@@ -323,8 +323,8 @@ Testing rules and integration scripts live under `test/local/`. The `/e2e` skill
 
 ## Docs
 
-- Web: [anima.s0nderlabs.xyz/docs](https://anima.s0nderlabs.xyz/docs)
-- Console: [anima.s0nderlabs.xyz/console](https://anima.s0nderlabs.xyz/console)
+- Web: [anima.s0nderlabs.com/docs](https://anima.s0nderlabs.com/docs)
+- Console: [anima.s0nderlabs.com/console](https://anima.s0nderlabs.com/console)
 - Changelog: [github.com/s0nderlabs/anima/releases](https://github.com/s0nderlabs/anima/releases)
 
 ## Status

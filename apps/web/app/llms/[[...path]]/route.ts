@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { NextRequest } from 'next/server'
 import { type Doc, getDoc, listDocs, listSlugs } from '@/lib/docs'
+import { SITE_ORIGIN } from '@/lib/site'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-static'
@@ -15,7 +16,6 @@ export async function generateStaticParams() {
   ]
 }
 
-const SITE_ORIGIN = 'https://anima.s0nderlabs.xyz'
 const REPO_BASE = 'https://github.com/s0nderlabs/anima/blob/main/'
 
 const TEXT_HEADERS = {

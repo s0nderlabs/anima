@@ -171,7 +171,8 @@ export class WalletConnectOperatorSigner implements OperatorSigner {
       metadata: {
         name: 'Anima',
         description: 'Sovereign agent harness on 0G',
-        url: 'https://anima.s0nderlabs.xyz',
+        // Keep in sync with SITE_ORIGIN in apps/web/lib/site.ts (core cannot import from the web app).
+        url: 'https://anima.s0nderlabs.com',
         icons: [],
       },
     })

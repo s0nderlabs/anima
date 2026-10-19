@@ -3,6 +3,7 @@ import { PaperNoise } from '@/components/PaperNoise'
 import { THEME_STORAGE_KEY } from '@/components/theme/constants'
 import { ThemeProvider } from '@/components/theme/ThemeProvider'
 import { ThemeScript } from '@/components/theme/ThemeScript'
+import { SITE_ORIGIN } from '@/lib/site'
 import type { Metadata, Viewport } from 'next'
 import { Fraunces, Geist_Mono, Instrument_Serif, Outfit } from 'next/font/google'
 import { cookies } from 'next/headers'
@@ -45,7 +46,7 @@ const calSans = localFont({
 })
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://anima.s0nderlabs.xyz'),
+  metadataBase: new URL(SITE_ORIGIN),
   title: 'anima · a fully sovereign agentic harness',
   description:
     'No host. No central operator. Fully on 0G. Identity, brain, memory, limbs, comms, and economy live on decentralized infrastructure. Mint once. Anima keeps running.',
